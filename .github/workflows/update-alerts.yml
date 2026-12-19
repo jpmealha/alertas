@@ -1,0 +1,73 @@
+name: Actualizar Alertas e Publicar no GitHub Pages
+
+on:
+  schedule:
+    # Corre a cada 15 minutos (UTC)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/update-alerts.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Instalar dependências do backend
+        run: pip install -r backend/requirements.txt
+
+      - name: Restaurar cache SQLite (GeoIP e eventos recentes)
+        uses: actions/cache@v4
+        with:
+          path: backend/data/alertas.db
+          key: alertas-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            alertas-db-${{ runner.os }}-
+
+      - name: Sincronizar feeds de ameaças e gerar site estático
+        working-directory: backend
+        env:
+          ALERTAS_ENABLE_DSHIELD: 'true'
+          ALERTAS_DSHIELD_LIMIT: '45'
+          ALERTAS_RETENTION_HOURS: '48'
+          ABUSEIPDB_API_KEY: ${{ secrets.ABUSEIPDB_API_KEY }}
+          OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
+        run: python -m app.export_static --out ../dist-pages
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Carregar artefacto do GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

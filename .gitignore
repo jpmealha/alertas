@@ -1,0 +1,20 @@
+# Python / Backend
+backend/.venv/
+backend/data/
+backend/dist/
+backend/.env
+dist-pages/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Android
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+
+# macOS
+.DS_Store

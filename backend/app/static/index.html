@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alertas — Mapa de Ameaças & Diagnóstico</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #121a2a;
+      --panel-alt: #182236;
+      --border: #24324d;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --accent: #38bdf8;
+      --critical: #ef4444;
+      --high: #f97316;
+      --medium: #eab308;
+      --low: #22d3ee;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      overflow: hidden;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    header {
+      padding: 18px 20px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .brand h1 {
+      font-size: 1.2rem;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pulse-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 10px #22c55e;
+    }
+    .btn {
+      background: var(--accent);
+      color: #061220;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-weight: 600;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .subtitle { font-size: 0.8rem; color: var(--muted); line-height: 1.4; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .stat-card {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .stat-label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-value { font-size: 1.1rem; font-weight: 700; margin-top: 2px; }
+    .filters {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      background: var(--panel-alt);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 0.75rem;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    select {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 0.75rem;
+    }
+    .list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .alert-item {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+    .alert-item:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .alert-item.sev-critical { border-left-color: var(--critical); }
+    .alert-item.sev-high { border-left-color: var(--high); }
+    .alert-item.sev-medium { border-left-color: var(--medium); }
+    .alert-item.sev-low { border-left-color: var(--low); }
+    .item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+    .ip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
+    .badge {
+      font-size: 0.68rem;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .badge-critical { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .badge-high { background: rgba(249, 115, 22, 0.2); color: #fdba74; }
+    .badge-medium { background: rgba(234, 179, 8, 0.2); color: #fde047; }
+    .badge-low { background: rgba(34, 211, 238, 0.2); color: #67e8f9; }
+    .item-meta { font-size: 0.76rem; color: var(--muted); line-height: 1.4; }
+    main { position: relative; height: 100vh; }
+    #map { width: 100%; height: 100%; }
+    .legend {
+      position: absolute;
+      bottom: 20px;
+      right: 16px;
+      background: rgba(18, 26, 42, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.75rem;
+      display: flex;
+      gap: 12px;
+      backdrop-filter: blur(6px);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .maplibregl-popup-content {
+      background: #121a2a !important;
+      color: #e6edf7 !important;
+      border: 1px solid #24324d;
+      border-radius: 10px !important;
+      padding: 12px 14px !important;
+      font-size: 0.8rem;
+    }
+    .maplibregl-popup-tip { border-top-color: #121a2a !important; }
+    @media (max-width: 860px) {
+      body { grid-template-columns: 1fr; grid-template-rows: 45vh 55vh; }
+      aside { height: 45vh; order: 2; }
+      main { height: 55vh; order: 1; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <header>
+      <div class="brand">
+        <h1><span class="pulse-dot" id="statusDot"></span> Alertas</h1>
+        <button class="btn" id="syncBtn">Sincronizar</button>
+      </div>
+      <div class="subtitle" id="statusLine">A carregar estado do backend…</div>
+    </header>
+
+    <section class="stats">
+      <div class="stat-card">
+        <div class="stat-label">Alertas</div>
+        <div class="stat-value" id="statTotal">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">GeoIP Cache</div>
+        <div class="stat-value" id="statGeo">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Fontes</div>
+        <div class="stat-value" id="statSources">—</div>
+      </div>
+    </section>
+
+    <section class="filters">
+      <div class="chips" id="categoryChips"></div>
+      <div class="meta-row">
+        <span>Janela temporal:</span>
+        <select id="windowSelect">
+          <option value="6">Últimas 6h</option>
+          <option value="24" selected>Últimas 24h</option>
+          <option value="48">Últimas 48h</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="list" id="alertList"></section>
+  </aside>
+
+  <main>
+    <div id="map"></div>
+    <div class="legend">
+      <span><i class="dot" style="background: var(--critical)"></i> Crítico</span>
+      <span><i class="dot" style="background: var(--high)"></i> Alto</span>
+      <span><i class="dot" style="background: var(--medium)"></i> Médio</span>
+      <span><i class="dot" style="background: var(--low)"></i> Baixo</span>
+    </div>
+  </main>
+
+  <script>
+    const SEVERITY_COLORS = {
+      critical: '#ef4444',
+      high: '#f97316',
+      medium: '#eab308',
+      low: '#22d3ee',
+    };
+
+    let selectedCategory = '';
+    let selectedWindow = 24;
+    let currentAlerts = [];
+    let mapReady = false;
+    let isStaticMode = false;
+
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/dark',
+      center: [-8.2, 39.6],
+      zoom: 2.1,
+    });
+
+    map.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+    map.on('load', () => {
+      mapReady = true;
+      map.addSource('alerts', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+
+      map.addLayer({
+        id: 'alerts-halo',
+        type: 'circle',
+        source: 'alerts',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'confidence'], 50, 11, 100, 22],
+          'circle-color': [
+            'match', ['get', 'severity'],
+            'critical', SEVERITY_COLORS.critical,
+            'high', SEVERITY_COLORS.high,
+            'medium', SEVERITY_COLORS.medium,
+            SEVERITY_COLORS.low,
+          ],
+          'circle-opacity': 0.22,
+        },
+      });
+
+      map.addLayer({
+        id: 'alerts-core',
+        type: 'circle',
+        source: 'alerts',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'confidence'], 50, 5, 100, 9],
+          'circle-color': [
+            'match', ['get', 'severity'],
+            'critical', SEVERITY_COLORS.critical,
+            'high', SEVERITY_COLORS.high,
+            'medium', SEVERITY_COLORS.medium,
+            SEVERITY_COLORS.low,
+          ],
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#ffffff',
+        },
+      });
+
+      map.on('mouseenter', 'alerts-core', () => { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'alerts-core', () => { map.getCanvas().style.cursor = ''; });
+      map.on('click', 'alerts-core', (e) => {
+        const feat = e.features && e.features[0];
+        if (!feat) return;
+        openPopup(feat.geometry.coordinates, feat.properties);
+      });
+
+      updateMapData(currentAlerts);
+    });
+
+    function openPopup(coords, p) {
+      const loc = [p.city, p.country].filter(Boolean).join(', ') || 'Localização aproximada';
+      const org = [p.asn, p.org].filter(Boolean).join(' · ') || 'ASN desconhecido';
+      const html = `
+        <div style="min-width:210px">
+          <div style="font-weight:700;font-family:monospace;font-size:0.95rem;margin-bottom:4px">${p.ip}</div>
+          <div style="color:#93a4c3;margin-bottom:6px">${p.category_label} (${p.source.toUpperCase()})</div>
+          <div><b>Local:</b> ${loc}</div>
+          <div><b>Rede:</b> ${org}</div>
+          <div><b>Registos:</b> ${p.reports} · <b>Confiança:</b> ${p.confidence}%</div>
+          <div style="color:#93a4c3;margin-top:6px;font-size:0.72rem">${formatDate(p.observed_at)}</div>
+        </div>
+      `;
+      new maplibregl.Popup({ closeButton: true }).setLngLat(coords).setHTML(html).addTo(map);
+    }
+
+    function formatDate(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      return isNaN(d.getTime()) ? iso : d.toLocaleString('pt-PT');
+    }
+
+    function updateMapData(alerts) {
+      if (!mapReady || !map.getSource('alerts')) return;
+      const features = alerts.map((a) => ({
+        type: 'Feature',
+        id: a.id,
+        geometry: { type: 'Point', coordinates: [a.geo.lon, a.geo.lat] },
+        properties: {
+          id: a.id,
+          ip: a.ip,
+          source: a.source,
+          category: a.category,
+          category_label: a.category_label,
+          severity: a.severity,
+          confidence: a.confidence,
+          reports: a.reports,
+          observed_at: a.observed_at,
+          city: a.geo.city || '',
+          country: a.geo.country || '',
+          asn: a.geo.asn || '',
+          org: a.geo.org || '',
+        },
+      }));
+      map.getSource('alerts').setData({ type: 'FeatureCollection', features });
+    }
+
+    function renderChips(categories) {
+      const container = document.getElementById('categoryChips');
+      container.innerHTML = '';
+      const entries = [['', 'Todas'], ...Object.entries(categories)];
+      for (const [key, label] of entries) {
+        const btn = document.createElement('button');
+        btn.className = 'chip' + (selectedCategory === key ? ' active' : '');
+        btn.textContent = label;
+        btn.onclick = () => {
+          selectedCategory = key;
+          loadAlerts();
+        };
+        container.appendChild(btn);
+      }
+    }
+
+    function renderList(alerts) {
+      const list = document.getElementById('alertList');
+      list.innerHTML = '';
+      if (!alerts.length) {
+        list.innerHTML = '<div class="subtitle" style="padding:12px">Sem eventos para os filtros seleccionados.</div>';
+        return;
+      }
+      for (const a of alerts) {
+        const el = document.createElement('div');
+        el.className = `alert-item sev-${a.severity}`;
+        const loc = [a.geo.city, a.geo.country_code || a.geo.country].filter(Boolean).join(', ') || 'Desconhecido';
+        el.innerHTML = `
+          <div class="item-top">
+            <span class="ip">${a.ip}</span>
+            <span class="badge badge-${a.severity}">${a.severity}</span>
+          </div>
+          <div class="item-meta">
+            <div>${a.category_label} · <b>${a.source}</b></div>
+            <div>${loc} · ${a.reports} registos</div>
+            <div>${formatDate(a.observed_at)}</div>
+          </div>
+        `;
+        el.onclick = () => {
+          map.flyTo({ center: [a.geo.lon, a.geo.lat], zoom: 5.5, essential: true });
+          openPopup([a.geo.lon, a.geo.lat], {
+            ip: a.ip,
+            source: a.source,
+            category_label: a.category_label,
+            confidence: a.confidence,
+            reports: a.reports,
+            observed_at: a.observed_at,
+            city: a.geo.city || '',
+            country: a.geo.country || '',
+            asn: a.geo.asn || '',
+            org: a.geo.org || '',
+          });
+        };
+        list.appendChild(el);
+      }
+    }
+
+    function applyClientFilters(alerts) {
+      const cutoffMs = Date.now() - selectedWindow * 3600 * 1000;
+      return alerts.filter((a) => {
+        if (selectedCategory && a.category !== selectedCategory) return false;
+        const ts = Date.parse(a.observed_at);
+        if (!isNaN(ts) && ts < cutoffMs) return false;
+        return true;
+      });
+    }
+
+    async function fetchJsonWithStaticFallback(dynamicUrl, staticUrl) {
+      if (!isStaticMode) {
+        try {
+          const resp = await fetch(dynamicUrl);
+          if (resp.ok) return { data: await resp.json(), staticUsed: false };
+        } catch (_) {
+          // fallback para ficheiro estático (GitHub Pages)
+        }
+      }
+      const staticResp = await fetch(`${staticUrl}?t=${Date.now()}`);
+      if (!staticResp.ok) throw new Error(`HTTP ${staticResp.status}`);
+      isStaticMode = true;
+      return { data: await staticResp.json(), staticUsed: true };
+    }
+
+    async function loadHealth() {
+      const { data: h, staticUsed } = await fetchJsonWithStaticFallback('/api/health', './api/health.json');
+      document.getElementById('statTotal').textContent = h.total_alerts;
+      document.getElementById('statGeo').textContent = h.cached_geoip_entries;
+      document.getElementById('statSources').textContent = (h.sources_enabled || []).length;
+      const syncText = h.last_sync_at ? `Última sinc.: ${formatDate(h.last_sync_at)}` : 'A aguardar primeira sincronização';
+      const errText = h.last_sync_error ? ` · Aviso: ${h.last_sync_error}` : '';
+      const modeText = staticUsed ? ' · Modo estático (GitHub Pages)' : '';
+      document.getElementById('statusLine').textContent = `${syncText}${modeText}${errText}`;
+      if (staticUsed) {
+        document.getElementById('syncBtn').textContent = 'Actualizar';
+      }
+    }
+
+    async function loadAlerts() {
+      const params = new URLSearchParams({ since_hours: String(selectedWindow), limit: '150' });
+      if (selectedCategory) params.set('category', selectedCategory);
+      const { data, staticUsed } = await fetchJsonWithStaticFallback(
+        `/api/alerts?${params.toString()}`,
+        './api/alerts.json',
+      );
+      const rawAlerts = data.alerts || [];
+      currentAlerts = staticUsed ? applyClientFilters(rawAlerts) : rawAlerts;
+      renderChips(data.categories || {});
+      renderList(currentAlerts);
+      updateMapData(currentAlerts);
+    }
+
+    document.getElementById('windowSelect').addEventListener('change', (e) => {
+      selectedWindow = Number(e.target.value);
+      loadAlerts();
+    });
+
+    document.getElementById('syncBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('syncBtn');
+      btn.disabled = true;
+      btn.textContent = isStaticMode ? 'A actualizar…' : 'A sincronizar…';
+      try {
+        if (!isStaticMode) {
+          await fetch('/api/sync', { method: 'POST' });
+        }
+        await Promise.all([loadHealth(), loadAlerts()]);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = isStaticMode ? 'Actualizar' : 'Sincronizar';
+      }
+    });
+
+    Promise.all([loadHealth(), loadAlerts()]);
+    setInterval(() => { loadHealth(); loadAlerts(); }, 60000);
+  </script>
+</body>
+</html>
