@@ -90,3 +90,4 @@ O repositório inclui o workflow [`.github/workflows/update-alerts.yml`](.github
    - JSON de alertas: `https://<SEU-UTILIZADOR>.github.io/alertas/api/alerts.json`
    - GeoJSON: `https://<SEU-UTILIZADOR>.github.io/alertas/api/alerts.geojson`
 6. Na **app Android**, abra as definições (⚙️), introduza `https://<SEU-UTILIZADOR>.github.io/alertas` e toque em **Guardar** — passa a funcionar em qualquer rede (4G/5G, empresa ou casa), mesmo com o Mac desligado!
+# alertas
