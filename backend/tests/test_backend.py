@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict
 
 import httpx
 from fastapi.testclient import TestClient
 
-from app.collectors import classify_dshield_event, classify_otx_tags, parse_dshield_payload
+from app.collectors import (
+    classify_dshield_event,
+    classify_otx_tags,
+    parse_dshield_payload,
+    parse_gdacs_geojson,
+)
 from app.config import Settings
 from app.db import AlertDatabase
 from app.geoip import GeoIPResolver
@@ -16,7 +23,10 @@ from app.models import GeoLocation
 from app.sync import run_sync_cycle
 
 
-def _test_settings(tmp_path: Path) -> Settings:
+def _test_settings(
+    tmp_path: Path,
+    enable_gdacs: bool = True,
+) -> Settings:
     return Settings(
         host="127.0.0.1",
         port=8000,
@@ -29,6 +39,8 @@ def _test_settings(tmp_path: Path) -> Settings:
         otx_api_key=None,
         geoip_mmdb_path=None,
         seed_demo_on_empty=True,
+        enable_gdacs=enable_gdacs,
+        gdacs_lookback_days=7,
     )
 
 
@@ -67,13 +79,75 @@ def test_classifications():
     assert classify_otx_tags(["sqli", "cve-2026"], "Web exploit") == "web_attack"
 
 
-def test_sync_cycle_with_mocked_upstream_and_geoip(tmp_path: Path):
-    settings = _test_settings(tmp_path)
+def test_parse_gdacs_geojson():
+    now = datetime(2026, 12, 23, 18, 0, 0, tzinfo=timezone.utc)
+    payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [-51.2177, -30.0346]},
+                "properties": {
+                    "eventid": 1102983,
+                    "eventtype": "FL",
+                    "alertlevel": "Red",
+                    "country": "Brazil",
+                    "iso3": "BRA",
+                    "name": "Flood in Brazil",
+                    "description": "Severe river flooding",
+                    "fromdate": "2026-12-20T00:00:00",
+                    "todate": "2026-12-23T00:00:00",
+                    "datemodified": "2026-12-23T14:30:00",
+                },
+            },
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [121.0, 14.6]},
+                "properties": {
+                    "eventid": 1009912,
+                    "eventtype": "TC",
+                    "alertlevel": "Orange",
+                    "country": "Philippines",
+                    "iso3": "PHL",
+                    "name": "Tropical Cyclone Test",
+                    "fromdate": "Wed, 23 Dec 2026 06:00:00 GMT",
+                    "todate": "Thu, 24 Dec 2026 12:00:00 GMT",
+                },
+            },
+            # Sismo (EQ) -> ignorado pelo colector meteorológico
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [139.7, 35.6]},
+                "properties": {
+                    "eventid": 999999,
+                    "eventtype": "EQ",
+                    "alertlevel": "Red",
+                    "country": "Japan",
+                },
+            },
+        ],
+    }
+
+    alerts = parse_gdacs_geojson(payload, now=now)
+    assert len(alerts) == 2
+    by_id = {a.id: a for a in alerts}
+    assert by_id["gdacs:FL:1102983"].category == "flood"
+    assert by_id["gdacs:FL:1102983"].severity == "critical"
+    assert by_id["gdacs:FL:1102983"].domain == "weather"
+    assert by_id["gdacs:TC:1009912"].category == "storm"
+    assert by_id["gdacs:TC:1009912"].severity == "high"
+
+
+def test_sync_cycle_combines_cyber_and_weather_sources(tmp_path: Path):
+    settings = _test_settings(tmp_path, enable_gdacs=True)
     db = AlertDatabase(settings.db_path)
     resolver = GeoIPResolver(db=db)
+    future_iso = (datetime.now(timezone.utc) + timedelta(hours=12)).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%S")
+    now_iso = datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%S")
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "isc.sans.edu" in str(request.url):
+        url = str(request.url)
+        if "isc.sans.edu" in url:
             return httpx.Response(
                 200,
                 json={
@@ -85,7 +159,7 @@ def test_sync_cycle_with_mocked_upstream_and_geoip(tmp_path: Path):
                     }
                 },
             )
-        if "ip-api.com/batch" in str(request.url):
+        if "ip-api.com/batch" in url:
             return httpx.Response(
                 200,
                 json=[
@@ -113,6 +187,29 @@ def test_sync_cycle_with_mocked_upstream_and_geoip(tmp_path: Path):
                     },
                 ],
             )
+        if "gdacs.org" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "geometry": {"type": "Point", "coordinates": [-46.63, -23.55]},
+                            "properties": {
+                                "eventid": 777,
+                                "eventtype": "FL",
+                                "alertlevel": "Red",
+                                "country": "Brazil",
+                                "iso3": "BRA",
+                                "name": "Flood SP",
+                                "datemodified": now_iso,
+                                "todate": future_iso,
+                            },
+                        }
+                    ],
+                },
+            )
         return httpx.Response(404)
 
     async def _run():
@@ -122,16 +219,68 @@ def test_sync_cycle_with_mocked_upstream_and_geoip(tmp_path: Path):
 
     result = asyncio.run(_run())
 
-    assert result.stored_alerts == 2
+    assert result.stored_alerts == 3
     assert result.errors == []
+    assert set(result.sources_used) == {"dshield", "gdacs"}
+    # Apenas os 2 IPs de cibersegurança foram resolvidos por GeoIP
     assert db.count_geoip_cache() == 2
 
     all_alerts = db.list_alerts()
-    assert len(all_alerts) == 2
+    assert len(all_alerts) == 3
+
+    cyber_alerts = db.list_alerts(domain="cyber")
+    weather_alerts = db.list_alerts(domain="weather")
+    assert len(cyber_alerts) == 2
+    assert len(weather_alerts) == 1
 
     port_scans = db.list_alerts(category="port_scan")
     assert len(port_scans) == 1
     assert port_scans[0].geo.city == "Frankfurt"
+
+
+def test_sqlite_migrates_legacy_alerts_table(tmp_path: Path):
+    db_path = tmp_path / "legacy.db"
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE alerts (
+                id TEXT PRIMARY KEY,
+                ip TEXT NOT NULL,
+                source TEXT NOT NULL,
+                category TEXT NOT NULL,
+                category_label TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                confidence INTEGER NOT NULL,
+                reports INTEGER NOT NULL,
+                targets INTEGER NOT NULL,
+                observed_at TEXT NOT NULL,
+                description TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                country_code TEXT,
+                country TEXT,
+                city TEXT,
+                asn TEXT,
+                org TEXT,
+                synced_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO alerts VALUES (
+                'dshield:1.2.3.4', '1.2.3.4', 'dshield', 'port_scan', 'Port Scan',
+                'high', 85, 100, 10, '2026-12-23T12:00:00Z', 'legacy',
+                38.7, -9.1, 'PT', 'Portugal', 'Lisboa', 'AS1', 'ISP', '2026-12-23T12:00:00Z'
+            )
+            """
+        )
+
+    db = AlertDatabase(db_path)
+    alerts = db.list_alerts(domain="cyber")
+    assert len(alerts) == 1
+    assert alerts[0].domain == "cyber"
+    assert alerts[0].ip == "1.2.3.4"
 
 
 def test_fastapi_endpoints_and_geojson(tmp_path: Path):
@@ -152,7 +301,21 @@ def test_fastapi_endpoints_and_geojson(tmp_path: Path):
         assert health.status_code == 200
         body: Dict = health.json()
         assert body["status"] == "ok"
-        assert body["total_alerts"] == 10
+        assert body["total_alerts"] == 12
+        assert "ipma" not in body["sources_enabled"]
+        assert "gdacs" in body["sources_enabled"]
+
+        cyber_resp = client.get("/api/alerts?domain=cyber")
+        assert cyber_resp.status_code == 200
+        cyber_data = cyber_resp.json()
+        assert cyber_data["total"] == 10
+        assert all(a["domain"] == "cyber" for a in cyber_data["alerts"])
+
+        weather_resp = client.get("/api/alerts?domain=weather")
+        assert weather_resp.status_code == 200
+        weather_data = weather_resp.json()
+        assert weather_data["total"] == 2
+        assert all(a["domain"] == "weather" for a in weather_data["alerts"])
 
         alerts_resp = client.get("/api/alerts?category=port_scan")
         assert alerts_resp.status_code == 200
@@ -164,16 +327,18 @@ def test_fastapi_endpoints_and_geojson(tmp_path: Path):
         assert alias_resp.status_code == 200
         assert len(alias_resp.json()["alerts"]) == 3
 
-        geojson_resp = client.get("/api/alerts.geojson?limit=5")
+        geojson_resp = client.get("/api/alerts.geojson?domain=weather&limit=5")
         assert geojson_resp.status_code == 200
         gj = geojson_resp.json()
         assert gj["type"] == "FeatureCollection"
-        assert len(gj["features"]) == 5
+        assert len(gj["features"]) == 2
         assert gj["features"][0]["geometry"]["type"] == "Point"
+        assert gj["features"][0]["properties"]["domain"] == "weather"
 
         dashboard = client.get("/")
         assert dashboard.status_code == 200
         assert "maplibre-gl" in dashboard.text
+        assert "Meteorologia" in dashboard.text
 
 
 def test_export_static_site_for_github_pages(tmp_path: Path):
@@ -196,9 +361,10 @@ def test_export_static_site_for_github_pages(tmp_path: Path):
     assert (out_dir / "api" / "alerts.geojson").exists()
 
     alerts_data = json.loads((out_dir / "api" / "alerts.json").read_text(encoding="utf-8"))
-    assert alerts_data["total"] == 10
-    assert len(alerts_data["alerts"]) == 10
+    assert alerts_data["total"] == 12
+    assert len(alerts_data["alerts"]) == 12
+    assert "weather" in alerts_data["domains"]
 
     geojson_data = json.loads((out_dir / "api" / "alerts.geojson").read_text(encoding="utf-8"))
     assert geojson_data["type"] == "FeatureCollection"
-    assert len(geojson_data["features"]) == 10
+    assert len(geojson_data["features"]) == 12

@@ -16,9 +16,9 @@ val SurfaceDarkBg = Color(0xFF0B101B)
 val SurfaceDarkCard = Color(0xFF141D2F)
 
 val SeverityCriticalColor = Color(0xFFEF4444)
-val SeverityHighColor = Color(0xFFF97316)
-val SeverityMediumColor = Color(0xFFEAB308)
-val SeverityLowColor = Color(0xFF22D3EE)
+val SeverityHighColor = Color(0xFFFACC15)
+val SeverityMediumColor = Color(0xFF3B82F6)
+val SeverityLowColor = Color(0xFF86EFAC)
 
 fun severityColor(severity: String): Color = when (severity.lowercase()) {
     "critical" -> SeverityCriticalColor

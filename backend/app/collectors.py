@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import email.utils
 import ipaddress
 import logging
 from dataclasses import dataclass
@@ -44,19 +45,166 @@ def _format_iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def normalize_timestamp(raw: Optional[str]) -> str:
+def _parse_datetime(raw: Optional[str]) -> Optional[datetime]:
     if not raw:
-        return _format_iso(_utc_now())
+        return None
     text = str(raw).strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
+    if not text:
+        return None
+    iso_text = text[:-1] + "+00:00" if text.endswith("Z") else text
     try:
-        dt = datetime.fromisoformat(text)
+        dt = datetime.fromisoformat(iso_text)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return _format_iso(dt)
+        return dt.astimezone(timezone.utc)
     except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_timestamp(raw: Optional[str]) -> str:
+    dt = _parse_datetime(raw)
+    if dt is None:
         return _format_iso(_utc_now())
+    return _format_iso(dt)
+
+
+def _extract_geojson_point(feature: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    geom = feature.get("geometry")
+    if isinstance(geom, dict):
+        gtype = geom.get("type")
+        coords = geom.get("coordinates")
+        if gtype == "Point" and isinstance(coords, list) and len(coords) >= 2:
+            return float(coords[1]), float(coords[0])
+        if gtype == "Polygon" and isinstance(coords, list) and coords and isinstance(coords[0], list):
+            ring = coords[0]
+            if ring:
+                lons = [float(p[0]) for p in ring if isinstance(p, list) and len(p) >= 2]
+                lats = [float(p[1]) for p in ring if isinstance(p, list) and len(p) >= 2]
+                if lons and lats:
+                    return sum(lats) / len(lats), sum(lons) / len(lons)
+    bbox = feature.get("bbox")
+    if isinstance(bbox, list) and len(bbox) >= 4:
+        return (float(bbox[1]) + float(bbox[3])) / 2.0, (float(bbox[0]) + float(bbox[2])) / 2.0
+    return None
+
+
+def parse_gdacs_geojson(payload: Any, now: Optional[datetime] = None) -> List[ThreatAlert]:
+    """Interpreta eventos globais de cheias (FL) e ciclones/tempestades (TC) do GDACS."""
+    if not isinstance(payload, dict):
+        return []
+    features = payload.get("features")
+    if not isinstance(features, list):
+        return []
+
+    ref_now = now or _utc_now()
+    alerts: List[ThreatAlert] = []
+    seen_ids = set()
+
+    for feat in features:
+        if not isinstance(feat, dict):
+            continue
+        props = feat.get("properties")
+        if not isinstance(props, dict):
+            continue
+
+        event_type = str(props.get("eventtype") or "").strip().upper()
+        if event_type not in ("FL", "TC"):
+            continue
+
+        event_id = str(props.get("eventid") or "").strip()
+        if not event_id or event_id in seen_ids:
+            continue
+
+        coords = _extract_geojson_point(feat)
+        if coords is None:
+            continue
+        lat, lon = coords
+
+        seen_ids.add(event_id)
+        category = "flood" if event_type == "FL" else "storm"
+        type_pt = "Cheias" if event_type == "FL" else "Ciclone / Tempestade"
+
+        raw_level = str(props.get("alertlevel") or "Green").strip().lower()
+        if raw_level == "red":
+            severity, confidence, level_pt = "critical", 95, "Vermelho"
+        elif raw_level == "orange":
+            severity, confidence, level_pt = "high", 85, "Laranja"
+        else:
+            severity, confidence, level_pt = "low", 68, "Verde"
+
+        country = str(props.get("country") or "").strip() or None
+        iso3 = str(props.get("iso3") or "").strip().upper() or None
+        name = str(props.get("name") or props.get("eventname") or "").strip()
+        raw_desc = str(props.get("description") or props.get("htmldescription") or "").strip()
+
+        title = f"{type_pt} ({level_pt}) — {country}" if country else (name or f"{type_pt} ({level_pt})")
+
+        modified_dt = _parse_datetime(props.get("datemodified"))
+        from_dt = _parse_datetime(props.get("fromdate"))
+        to_dt = _parse_datetime(props.get("todate"))
+        observed_dt = modified_dt or from_dt or ref_now
+        # Se o evento terminou hoje/recentemente, garante validade até ao fim do dia para visibilidade
+        valid_until_dt = to_dt
+        if valid_until_dt is not None and valid_until_dt.date() >= ref_now.date():
+            valid_until_dt = valid_until_dt.replace(hour=23, minute=59, second=59)
+
+        description = raw_desc or f"Alerta {level_pt} GDACS: {name or type_pt}."
+
+        alerts.append(
+            ThreatAlert(
+                id=f"gdacs:{event_type}:{event_id}",
+                ip=f"GDACS:{event_type}-{event_id}",
+                domain="weather",
+                title=title,
+                source="gdacs",
+                category=category,
+                category_label=CATEGORY_LABELS[category],
+                severity=severity,
+                confidence=confidence,
+                reports=1,
+                targets=1,
+                observed_at=_format_iso(observed_dt),
+                valid_until=_format_iso(valid_until_dt) if valid_until_dt is not None else None,
+                description=description,
+                geo=GeoLocation(
+                    lat=round(lat, 4),
+                    lon=round(lon, 4),
+                    country_code=iso3[:2] if iso3 and len(iso3) == 2 else iso3,
+                    country=country,
+                    city=name if (name and name != country) else None,
+                    org="GDACS (ONU / Comissão Europeia)",
+                ),
+            )
+        )
+
+    return alerts
+
+
+async def fetch_gdacs_weather(client: httpx.AsyncClient, settings: Settings) -> List[ThreatAlert]:
+    now = _utc_now()
+    from_date = (now - timedelta(days=settings.gdacs_lookback_days)).strftime("%Y-%m-%d")
+    to_date = now.strftime("%Y-%m-%d")
+    url = "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH"
+    resp = await client.get(
+        url,
+        params={
+            "eventlist": "FL;TC",
+            "alertlevel": "green;orange;red",
+            "fromdate": from_date,
+            "todate": to_date,
+        },
+        headers={"User-Agent": settings.user_agent, "Accept": "application/json"},
+        timeout=20.0,
+    )
+    resp.raise_for_status()
+    return parse_gdacs_geojson(resp.json(), now=now)
 
 
 def classify_dshield_event(reports: int, targets: int) -> Tuple[str, str, int]:
@@ -274,6 +422,8 @@ def build_demo_alerts() -> List[ThreatAlert]:
             ThreatAlert(
                 id=f"demo:{ip}",
                 ip=ip,
+                domain="cyber",
+                title=ip,
                 source="demo",
                 category=cat,
                 category_label=CATEGORY_LABELS[cat],
@@ -290,6 +440,70 @@ def build_demo_alerts() -> List[ThreatAlert]:
                     country=country,
                     city=city,
                     asn=asn,
+                    org=org,
+                ),
+            )
+        )
+
+    weather_samples = [
+        (
+            "demo:gdacs:FL:9001",
+            "GDACS:FL-9001",
+            "Cheias (Vermelho) — Brasil",
+            "flood",
+            "critical",
+            95,
+            25,
+            24,
+            -30.0346,
+            -51.2177,
+            "BR",
+            "Brasil",
+            "Rio Grande do Sul",
+            "GDACS (ONU / Comissão Europeia)",
+            "[Modo demonstração] Alerta Vermelho GDACS: cheias severas na bacia hidrográfica do sul do Brasil.",
+        ),
+        (
+            "demo:gdacs:TC:9002",
+            "GDACS:TC-9002",
+            "Ciclone / Tempestade (Laranja) — Filipinas",
+            "storm",
+            "high",
+            85,
+            40,
+            24,
+            14.5995,
+            120.9842,
+            "PH",
+            "Filipinas",
+            "Luzon",
+            "GDACS (ONU / Comissão Europeia)",
+            "[Modo demonstração] Alerta Laranja GDACS: ciclone tropical com ventos fortes e precipitação intensa.",
+        ),
+    ]
+    for wid, code, title, cat, sev, conf, mins_ago, valid_hrs, lat, lon, cc, country, city, org, desc in weather_samples:
+        alerts.append(
+            ThreatAlert(
+                id=wid,
+                ip=code,
+                domain="weather",
+                title=title,
+                source="demo",
+                category=cat,
+                category_label=CATEGORY_LABELS[cat],
+                severity=sev,
+                confidence=conf,
+                reports=1,
+                targets=1,
+                observed_at=_format_iso(now - timedelta(minutes=mins_ago)),
+                valid_until=_format_iso(now + timedelta(hours=valid_hrs)),
+                description=desc,
+                geo=GeoLocation(
+                    lat=lat,
+                    lon=lon,
+                    country_code=cc,
+                    country=country,
+                    city=city,
                     org=org,
                 ),
             )

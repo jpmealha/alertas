@@ -31,6 +31,8 @@ class Settings:
     geoip_mmdb_path: Optional[str]
     seed_demo_on_empty: bool
     user_agent: str = "AlertasThreatMap/1.0 (+https://alertas.local)"
+    enable_gdacs: bool = True
+    gdacs_lookback_days: int = 7
 
     @property
     def enabled_sources(self) -> List[str]:
@@ -41,6 +43,8 @@ class Settings:
             sources.append("abuseipdb")
         if self.otx_api_key:
             sources.append("otx")
+        if self.enable_gdacs:
+            sources.append("gdacs")
         return sources
 
 
@@ -63,4 +67,6 @@ def load_settings() -> Settings:
         otx_api_key=(os.getenv("OTX_API_KEY") or "").strip() or None,
         geoip_mmdb_path=(os.getenv("GEOIP_MMDB_PATH") or "").strip() or None,
         seed_demo_on_empty=_env_bool("ALERTAS_SEED_DEMO_ON_EMPTY", True),
+        enable_gdacs=_env_bool("ALERTAS_ENABLE_GDACS", True),
+        gdacs_lookback_days=max(1, min(30, int(os.getenv("ALERTAS_GDACS_LOOKBACK_DAYS", "7")))),
     )

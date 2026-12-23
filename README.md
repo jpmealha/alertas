@@ -1,19 +1,21 @@
-# Alertas — Mapa de Ameaças (Backend FastAPI + App Android MapLibre)
+# Alertas — Mapa de Cibersegurança & Meteorologia (Backend FastAPI + App Android MapLibre)
 
-Sistema de monitorização geográfica de alertas de cibersegurança composto por:
+Sistema de monitorização geográfica que combina **alertas de cibersegurança** e **alertas meteorológicos** (cheias, tempestades, precipitação forte e agitação marítima):
 
 1. **Backend Python (`backend/`)**:
-   - Consulta periodicamente APIs de inteligência de ameaças:
+   - Consulta periodicamente APIs de **cibersegurança**:
      - **DShield (SANS ISC)** — activo por defeito, sem necessidade de chave de API.
      - **AbuseIPDB** — activado automaticamente ao definir `ABUSEIPDB_API_KEY`.
      - **AlienVault OTX** — activado automaticamente ao definir `OTX_API_KEY`.
-   - Normaliza data/hora, severidade e categoria do ataque (`port_scan`, `brute_force`, `web_attack`, `ddos`, `malware`, `recon`).
-   - Resolve a localização aproximada por **GeoIP** (`ip-api.com` em lote ou ficheiro local MaxMind `GEOIP_MMDB_PATH`) com **cache SQLite** (`data/alertas.db`).
-   - Expõe endpoints JSON (`/api/alerts`, `/api/alertas`, `/api/alerts.geojson`, `/api/health`, `POST /api/sync`) e uma **vista web de mapa e diagnóstico** em `/` (MapLibre GL JS + OpenFreeMap).
+   - Consulta periodicamente API **meteorológica global** (sem necessidade de chave de API):
+     - **GDACS (Global — ONU / Comissão Europeia)** — alertas globais de cheias (`FL`) e ciclones/tempestades (`TC`).
+   - Normaliza data/hora, domínio (`cyber` / `weather`), severidade e categoria (`port_scan`, `brute_force`, `web_attack`, `ddos`, `malware`, `recon`, `flood`, `storm`, `weather_other`).
+   - Resolve a localização dos IPs por **GeoIP** (`ip-api.com` em lote ou ficheiro local MaxMind `GEOIP_MMDB_PATH`) com **cache SQLite** (`data/alertas.db`); alertas meteorológicos usam coordenadas oficiais directamente.
+   - Expõe endpoints JSON (`/api/alerts`, `/api/alertas`, `/api/alerts.geojson`, `/api/health`, `POST /api/sync`) com filtro por `domain`, `category`, `source`, `severity` e `since_hours`, além da **vista web de mapa e diagnóstico** em `/` (MapLibre GL JS + OpenFreeMap).
 
 2. **App Android (`android/`)**:
    - Construída em **Kotlin + Jetpack Compose** (Material 3) com **MapLibre Native SDK** (`org.maplibre.gl:android-sdk-opengl`) e estilos vectoriais gratuitos do **OpenFreeMap** (sem chave de API obrigatória).
-   - Alterna entre vista de **Mapa interactivo** (pontos coloridos por severidade com halo, toque para ver detalhes) e **Lista de eventos**, com filtros por categoria e janela temporal (`6h`, `24h`, `48h`).
+   - Alterna entre vista de **Mapa interactivo** (camadas distintas para cibersegurança e meteorologia, toque para ver detalhes) e **Lista de eventos**, com filtros por domínio (`Todos`, `Ciber`, `Meteorologia`), categoria e janela temporal (`6h`, `24h`, `48h`).
    - Configuração in-app do URL do servidor backend (por defeito `http://10.0.2.2:8000` para Emulador Android) e fallback automático para modo de demonstração quando offline.
 
 ---

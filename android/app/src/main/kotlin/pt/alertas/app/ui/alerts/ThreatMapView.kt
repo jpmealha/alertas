@@ -35,6 +35,9 @@ import pt.alertas.app.model.ThreatAlert
 private const val ALERTS_SOURCE_ID = "alertas-geojson-source"
 private const val ALERTS_HALO_LAYER_ID = "alertas-halo-layer"
 private const val ALERTS_CORE_LAYER_ID = "alertas-core-layer"
+private const val ALERTS_WEATHER_HALO_LAYER_ID = "alertas-weather-halo-layer"
+private const val ALERTS_WEATHER_CORE_LAYER_ID = "alertas-weather-core-layer"
+private const val ALERTS_WEATHER_CENTER_LAYER_ID = "alertas-weather-center-layer"
 private const val OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
 private const val OPENFREEMAP_LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron"
 
@@ -122,7 +125,14 @@ fun ThreatMapView(
 
                 map.addOnMapClickListener { point ->
                     val screenPoint = map.projection.toScreenLocation(point)
-                    val features = map.queryRenderedFeatures(screenPoint, ALERTS_CORE_LAYER_ID, ALERTS_HALO_LAYER_ID)
+                    val features = map.queryRenderedFeatures(
+                        screenPoint,
+                        ALERTS_WEATHER_CENTER_LAYER_ID,
+                        ALERTS_WEATHER_CORE_LAYER_ID,
+                        ALERTS_WEATHER_HALO_LAYER_ID,
+                        ALERTS_CORE_LAYER_ID,
+                        ALERTS_HALO_LAYER_ID,
+                    )
                     val tappedId = features.firstOrNull()?.getStringProperty("id")
                     if (tappedId != null) {
                         val alert = latestAlerts.firstOrNull { it.id == tappedId }
@@ -146,6 +156,7 @@ private fun buildFeatureCollection(alerts: List<ThreatAlert>): FeatureCollection
         Feature.fromGeometry(Point.fromLngLat(alert.geo.lon, alert.geo.lat)).apply {
             addStringProperty("id", alert.id)
             addStringProperty("ip", alert.ip)
+            addStringProperty("domain", alert.effectiveDomain)
             addStringProperty("severity", alert.severity.lowercase())
             addStringProperty("category", alert.category)
             addNumberProperty("confidence", alert.confidence)
@@ -161,29 +172,69 @@ private fun ensureAlertLayers(style: Style, initialCollection: FeatureCollection
 
     val severityColorExpr = Expression.match(
         Expression.get("severity"),
-        Expression.color(AndroidColor.parseColor("#22D3EE")),
+        Expression.color(AndroidColor.parseColor("#86EFAC")),
         Expression.stop("critical", Expression.color(AndroidColor.parseColor("#EF4444"))),
-        Expression.stop("high", Expression.color(AndroidColor.parseColor("#F97316"))),
-        Expression.stop("medium", Expression.color(AndroidColor.parseColor("#EAB308"))),
-        Expression.stop("low", Expression.color(AndroidColor.parseColor("#22D3EE"))),
+        Expression.stop("high", Expression.color(AndroidColor.parseColor("#FACC15"))),
+        Expression.stop("medium", Expression.color(AndroidColor.parseColor("#3B82F6"))),
+        Expression.stop("low", Expression.color(AndroidColor.parseColor("#86EFAC"))),
     )
 
+    val isCyberFilter = Expression.neq(Expression.get("domain"), Expression.literal("weather"))
+    val isWeatherFilter = Expression.eq(Expression.get("domain"), Expression.literal("weather"))
+
     if (style.getLayer(ALERTS_HALO_LAYER_ID) == null) {
-        val haloLayer = CircleLayer(ALERTS_HALO_LAYER_ID, ALERTS_SOURCE_ID).withProperties(
-            PropertyFactory.circleRadius(16f),
-            PropertyFactory.circleColor(severityColorExpr),
-            PropertyFactory.circleOpacity(0.26f),
-        )
+        val haloLayer = CircleLayer(ALERTS_HALO_LAYER_ID, ALERTS_SOURCE_ID)
+            .withFilter(isCyberFilter)
+            .withProperties(
+                PropertyFactory.circleRadius(16f),
+                PropertyFactory.circleColor(severityColorExpr),
+                PropertyFactory.circleOpacity(0.26f),
+            )
         style.addLayer(haloLayer)
     }
 
     if (style.getLayer(ALERTS_CORE_LAYER_ID) == null) {
-        val coreLayer = CircleLayer(ALERTS_CORE_LAYER_ID, ALERTS_SOURCE_ID).withProperties(
-            PropertyFactory.circleRadius(7f),
-            PropertyFactory.circleColor(severityColorExpr),
-            PropertyFactory.circleStrokeWidth(1.8f),
-            PropertyFactory.circleStrokeColor(AndroidColor.WHITE),
-        )
+        val coreLayer = CircleLayer(ALERTS_CORE_LAYER_ID, ALERTS_SOURCE_ID)
+            .withFilter(isCyberFilter)
+            .withProperties(
+                PropertyFactory.circleRadius(7f),
+                PropertyFactory.circleColor(severityColorExpr),
+                PropertyFactory.circleStrokeWidth(1.8f),
+                PropertyFactory.circleStrokeColor(AndroidColor.WHITE),
+            )
         style.addLayer(coreLayer)
+    }
+
+    if (style.getLayer(ALERTS_WEATHER_HALO_LAYER_ID) == null) {
+        val weatherHalo = CircleLayer(ALERTS_WEATHER_HALO_LAYER_ID, ALERTS_SOURCE_ID)
+            .withFilter(isWeatherFilter)
+            .withProperties(
+                PropertyFactory.circleRadius(20f),
+                PropertyFactory.circleColor(AndroidColor.parseColor("#0EA5E9")),
+                PropertyFactory.circleOpacity(0.26f),
+            )
+        style.addLayer(weatherHalo)
+    }
+
+    if (style.getLayer(ALERTS_WEATHER_CORE_LAYER_ID) == null) {
+        val weatherCore = CircleLayer(ALERTS_WEATHER_CORE_LAYER_ID, ALERTS_SOURCE_ID)
+            .withFilter(isWeatherFilter)
+            .withProperties(
+                PropertyFactory.circleRadius(9f),
+                PropertyFactory.circleColor(severityColorExpr),
+                PropertyFactory.circleStrokeWidth(2.8f),
+                PropertyFactory.circleStrokeColor(AndroidColor.parseColor("#38BDF8")),
+            )
+        style.addLayer(weatherCore)
+    }
+
+    if (style.getLayer(ALERTS_WEATHER_CENTER_LAYER_ID) == null) {
+        val weatherCenter = CircleLayer(ALERTS_WEATHER_CENTER_LAYER_ID, ALERTS_SOURCE_ID)
+            .withFilter(isWeatherFilter)
+            .withProperties(
+                PropertyFactory.circleRadius(2.4f),
+                PropertyFactory.circleColor(AndroidColor.WHITE),
+            )
+        style.addLayer(weatherCenter)
     }
 }

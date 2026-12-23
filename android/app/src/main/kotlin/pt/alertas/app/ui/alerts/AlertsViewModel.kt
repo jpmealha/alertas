@@ -12,12 +12,16 @@ import pt.alertas.app.data.AlertsRepository
 import pt.alertas.app.data.BackendPreferences
 import pt.alertas.app.data.DemoAlertsProvider
 import pt.alertas.app.model.DEFAULT_CATEGORIES
+import pt.alertas.app.model.DEFAULT_DOMAINS
 import pt.alertas.app.model.ThreatAlert
+import pt.alertas.app.model.categoryMatchesDomain
 
 enum class AlertsTab { MAP, LIST }
 
 data class AlertsUiState(
     val alerts: List<ThreatAlert> = emptyList(),
+    val domains: Map<String, String> = DEFAULT_DOMAINS,
+    val selectedDomain: String? = null,
     val categories: Map<String, String> = DEFAULT_CATEGORIES,
     val selectedCategory: String? = null,
     val selectedWindowHours: Int = 24,
@@ -53,6 +57,7 @@ class AlertsViewModel(
             _uiState.update { it.copy(isLoading = true, errorBanner = null) }
             val result = repository.fetchAlerts(
                 baseUrl = current.backendUrl,
+                domain = current.selectedDomain,
                 category = current.selectedCategory,
                 sinceHours = current.selectedWindowHours,
             )
@@ -61,6 +66,7 @@ class AlertsViewModel(
                     _uiState.update {
                         it.copy(
                             alerts = response.alerts,
+                            domains = response.domains.ifEmpty { DEFAULT_DOMAINS },
                             categories = response.categories.ifEmpty { DEFAULT_CATEGORIES },
                             lastSyncAt = response.lastSyncAt,
                             sources = response.sources,
@@ -71,10 +77,14 @@ class AlertsViewModel(
                     }
                 },
                 onFailure = { error ->
-                    val demo = DemoAlertsProvider.buildDemoResponse(current.selectedCategory)
+                    val demo = DemoAlertsProvider.buildDemoResponse(
+                        domain = current.selectedDomain,
+                        category = current.selectedCategory,
+                    )
                     _uiState.update {
                         it.copy(
                             alerts = demo.alerts,
+                            domains = demo.domains,
                             categories = demo.categories,
                             lastSyncAt = demo.lastSyncAt,
                             sources = demo.sources,
@@ -101,6 +111,19 @@ class AlertsViewModel(
             }
             refreshAlerts()
         }
+    }
+
+    fun selectDomain(domain: String?) {
+        if (_uiState.value.selectedDomain == domain) return
+        _uiState.update { current ->
+            val keepCat = current.selectedCategory?.takeIf { cat -> categoryMatchesDomain(cat, domain) }
+            current.copy(
+                selectedDomain = domain,
+                selectedCategory = keepCat,
+                selectedAlert = null,
+            )
+        }
+        refreshAlerts()
     }
 
     fun selectCategory(category: String?) {

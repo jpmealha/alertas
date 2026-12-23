@@ -105,9 +105,10 @@ class SharedPreferencesBackendStore(context: Context) : BackendPreferences {
 interface AlertsRepository {
     suspend fun fetchAlerts(
         baseUrl: String,
+        domain: String? = null,
         category: String?,
         sinceHours: Int,
-        limit: Int = 150,
+        limit: Int = 200,
     ): Result<AlertsResponse>
 
     suspend fun triggerSync(baseUrl: String): Result<SyncResult>
@@ -128,6 +129,7 @@ class NetworkAlertsRepository(
 
     override suspend fun fetchAlerts(
         baseUrl: String,
+        domain: String?,
         category: String?,
         sinceHours: Int,
         limit: Int,
@@ -138,7 +140,7 @@ class NetworkAlertsRepository(
             if (isStaticFeedUrl(normalizedBase)) {
                 val staticUrl = resolveStaticAlertsUrl(normalizedBase)
                 val response = executeGetAlerts(staticUrl)
-                return@runCatching filterLocally(response, category, sinceHours, limit)
+                return@runCatching filterLocally(response, domain, category, sinceHours, limit)
             }
 
             val parsedBase = "$normalizedBase/api/alerts".toHttpUrlOrNull()
@@ -148,6 +150,9 @@ class NetworkAlertsRepository(
                 .addQueryParameter("since_hours", sinceHours.toString())
                 .addQueryParameter("limit", limit.toString())
 
+            if (!domain.isNullOrBlank()) {
+                urlBuilder.addQueryParameter("domain", domain)
+            }
             if (!category.isNullOrBlank()) {
                 urlBuilder.addQueryParameter("category", category)
             }
@@ -162,14 +167,19 @@ class NetworkAlertsRepository(
                 if (response.code == 404 || response.code == 405) {
                     // Fallback transparente para alojamento estático (ex.: GitHub Pages com domínio próprio)
                     val staticResponse = executeGetAlerts("$normalizedBase/api/alerts.json")
-                    return@runCatching filterLocally(staticResponse, category, sinceHours, limit)
+                    return@runCatching filterLocally(staticResponse, domain, category, sinceHours, limit)
                 }
                 if (!response.isSuccessful) {
                     throw IOException("HTTP ${response.code}: ${response.message}")
                 }
                 val body = response.body?.string()
                     ?: throw IOException("Resposta vazia do servidor")
-                json.decodeFromString(AlertsResponse.serializer(), body)
+                val decoded = json.decodeFromString(AlertsResponse.serializer(), body)
+                val filtered = decoded.alerts.filter { alert ->
+                    (domain.isNullOrBlank() || alert.effectiveDomain.equals(domain, ignoreCase = true)) &&
+                        (category.isNullOrBlank() || alert.category == category)
+                }
+                decoded.copy(total = filtered.size, alerts = filtered)
             }
         }
     }
@@ -236,6 +246,7 @@ class NetworkAlertsRepository(
 
         fun filterLocally(
             response: AlertsResponse,
+            domain: String? = null,
             category: String?,
             sinceHours: Int,
             limit: Int,
@@ -244,11 +255,19 @@ class NetworkAlertsRepository(
             val cutoff = now.minus(sinceHours.toLong(), ChronoUnit.HOURS)
             val filtered = response.alerts.asSequence()
                 .filter { alert ->
+                    domain.isNullOrBlank() || alert.effectiveDomain.equals(domain, ignoreCase = true)
+                }
+                .filter { alert ->
                     category.isNullOrBlank() || alert.category == category
                 }
                 .filter { alert ->
-                    val ts = runCatching { Instant.parse(alert.observedAt) }.getOrNull()
-                    ts == null || !ts.isBefore(cutoff)
+                    val validUntil = alert.validUntil?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                    if (validUntil != null && !validUntil.isBefore(now)) {
+                        true
+                    } else {
+                        val ts = runCatching { Instant.parse(alert.observedAt) }.getOrNull()
+                        ts == null || !ts.isBefore(cutoff)
+                    }
                 }
                 .take(limit.coerceAtLeast(1))
                 .toList()
@@ -258,12 +277,14 @@ class NetworkAlertsRepository(
 }
 
 object DemoAlertsProvider {
-    fun buildDemoResponse(category: String? = null): AlertsResponse {
+    fun buildDemoResponse(domain: String? = null, category: String? = null): AlertsResponse {
         val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
         val all = listOf(
             ThreatAlert(
                 id = "demo:198.51.100.14",
                 ip = "198.51.100.14",
+                domain = "cyber",
+                title = "198.51.100.14",
                 source = "demo",
                 category = "port_scan",
                 categoryLabel = "Port Scan / Sondagem",
@@ -278,6 +299,8 @@ object DemoAlertsProvider {
             ThreatAlert(
                 id = "demo:203.0.113.42",
                 ip = "203.0.113.42",
+                domain = "cyber",
+                title = "203.0.113.42",
                 source = "demo",
                 category = "brute_force",
                 categoryLabel = "Força Bruta (SSH/Login)",
@@ -292,6 +315,8 @@ object DemoAlertsProvider {
             ThreatAlert(
                 id = "demo:198.51.100.77",
                 ip = "198.51.100.77",
+                domain = "cyber",
+                title = "198.51.100.77",
                 source = "demo",
                 category = "web_attack",
                 categoryLabel = "Ataque Web / Exploração",
@@ -306,6 +331,8 @@ object DemoAlertsProvider {
             ThreatAlert(
                 id = "demo:203.0.113.88",
                 ip = "203.0.113.88",
+                domain = "cyber",
+                title = "203.0.113.88",
                 source = "demo",
                 category = "ddos",
                 categoryLabel = "DDoS / Flood",
@@ -320,6 +347,8 @@ object DemoAlertsProvider {
             ThreatAlert(
                 id = "demo:192.0.2.55",
                 ip = "192.0.2.55",
+                domain = "cyber",
+                title = "192.0.2.55",
                 source = "demo",
                 category = "malware",
                 categoryLabel = "Malware / Botnet",
@@ -334,6 +363,8 @@ object DemoAlertsProvider {
             ThreatAlert(
                 id = "demo:203.0.113.215",
                 ip = "203.0.113.215",
+                domain = "cyber",
+                title = "203.0.113.215",
                 source = "demo",
                 category = "recon",
                 categoryLabel = "Reconhecimento / Scanner",
@@ -345,8 +376,45 @@ object DemoAlertsProvider {
                 description = "Varrimento periódico de portas TCP.",
                 geo = GeoLocation(38.7223, -9.1393, "PT", "Portugal", "Lisboa", "AS3243", "MEO Serviços"),
             ),
+            ThreatAlert(
+                id = "demo:gdacs:FL:9001",
+                ip = "GDACS:FL-9001",
+                domain = "weather",
+                title = "Cheias (Vermelho) — Brasil",
+                source = "demo",
+                category = "flood",
+                categoryLabel = "Cheias / Inundações",
+                severity = "critical",
+                confidence = 95,
+                reports = 1,
+                targets = 1,
+                observedAt = now.minus(25, ChronoUnit.MINUTES).toString(),
+                validUntil = now.plus(24, ChronoUnit.HOURS).toString(),
+                description = "Alerta Vermelho GDACS: cheias severas na bacia hidrográfica do sul do Brasil.",
+                geo = GeoLocation(-30.0346, -51.2177, "BR", "Brasil", "Rio Grande do Sul", null, "GDACS (ONU / Comissão Europeia)"),
+            ),
+            ThreatAlert(
+                id = "demo:gdacs:TC:9002",
+                ip = "GDACS:TC-9002",
+                domain = "weather",
+                title = "Ciclone / Tempestade (Laranja) — Filipinas",
+                source = "demo",
+                category = "storm",
+                categoryLabel = "Tempestade / Ciclone",
+                severity = "high",
+                confidence = 85,
+                reports = 1,
+                targets = 1,
+                observedAt = now.minus(40, ChronoUnit.MINUTES).toString(),
+                validUntil = now.plus(24, ChronoUnit.HOURS).toString(),
+                description = "Alerta Laranja GDACS: ciclone tropical com ventos fortes e precipitação intensa.",
+                geo = GeoLocation(14.5995, 120.9842, "PH", "Filipinas", "Luzon", null, "GDACS (ONU / Comissão Europeia)"),
+            ),
         )
-        val filtered = if (category.isNullOrBlank()) all else all.filter { it.category == category }
+        val filtered = all.filter { alert ->
+            (domain.isNullOrBlank() || alert.domain.equals(domain, ignoreCase = true)) &&
+                (category.isNullOrBlank() || alert.category == category)
+        }
         return AlertsResponse(
             generatedAt = now.toString(),
             lastSyncAt = now.toString(),

@@ -50,11 +50,13 @@ jobs:
           restore-keys: |
             alertas-db-${{ runner.os }}-
 
-      - name: Sincronizar feeds de ameaças e gerar site estático
+      - name: Sincronizar feeds (cibersegurança + meteorologia) e gerar site estático
         working-directory: backend
         env:
           ALERTAS_ENABLE_DSHIELD: 'true'
           ALERTAS_DSHIELD_LIMIT: '45'
+          ALERTAS_ENABLE_GDACS: 'true'
+          ALERTAS_GDACS_LOOKBACK_DAYS: '7'
           ALERTAS_RETENTION_HOURS: '48'
           ABUSEIPDB_API_KEY: ${{ secrets.ABUSEIPDB_API_KEY }}
           OTX_API_KEY: ${{ secrets.OTX_API_KEY }}

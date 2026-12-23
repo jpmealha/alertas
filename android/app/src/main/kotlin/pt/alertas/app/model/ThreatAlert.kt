@@ -34,6 +34,8 @@ data class GeoLocation(
 data class ThreatAlert(
     val id: String,
     val ip: String,
+    val domain: String = "cyber",
+    val title: String? = null,
     val source: String,
     val category: String,
     @SerialName("category_label") val categoryLabel: String,
@@ -42,9 +44,24 @@ data class ThreatAlert(
     val reports: Int = 1,
     val targets: Int = 0,
     @SerialName("observed_at") val observedAt: String,
+    @SerialName("valid_until") val validUntil: String? = null,
     val description: String = "",
     val geo: GeoLocation,
-)
+) {
+    val effectiveDomain: String
+        get() = when {
+            domain.equals("weather", ignoreCase = true) -> "weather"
+            category in WEATHER_CATEGORY_KEYS ||
+                source.equals("gdacs", ignoreCase = true) -> "weather"
+            else -> "cyber"
+        }
+
+    val isWeather: Boolean
+        get() = effectiveDomain == "weather"
+
+    val displayTitle: String
+        get() = title?.takeIf { it.isNotBlank() } ?: ip
+}
 
 @Serializable
 data class AlertsResponse(
@@ -52,6 +69,7 @@ data class AlertsResponse(
     @SerialName("last_sync_at") val lastSyncAt: String? = null,
     @SerialName("sync_interval_seconds") val syncIntervalSeconds: Int = 900,
     val sources: List<String> = emptyList(),
+    val domains: Map<String, String> = DEFAULT_DOMAINS,
     val categories: Map<String, String> = DEFAULT_CATEGORIES,
     val total: Int = 0,
     val alerts: List<ThreatAlert> = emptyList(),
@@ -66,6 +84,24 @@ data class SyncResult(
     val errors: List<String> = emptyList(),
 )
 
+val DEFAULT_DOMAINS: Map<String, String> = linkedMapOf(
+    "cyber" to "Cibersegurança",
+    "weather" to "Meteorologia",
+)
+
+val WEATHER_CATEGORY_KEYS: Set<String> = setOf(
+    "flood",
+    "storm",
+    "weather_other",
+)
+
+fun categoryMatchesDomain(categoryKey: String, domain: String?): Boolean = when (domain?.lowercase()) {
+    null, "" -> true
+    "weather" -> categoryKey in WEATHER_CATEGORY_KEYS
+    "cyber" -> categoryKey !in WEATHER_CATEGORY_KEYS
+    else -> true
+}
+
 val DEFAULT_CATEGORIES: Map<String, String> = linkedMapOf(
     "port_scan" to "Port Scan",
     "brute_force" to "Força Bruta",
@@ -73,6 +109,9 @@ val DEFAULT_CATEGORIES: Map<String, String> = linkedMapOf(
     "ddos" to "DDoS / Flood",
     "malware" to "Malware",
     "recon" to "Reconhecimento",
+    "flood" to "Cheias / Inundações",
+    "storm" to "Tempestade / Ciclone",
+    "weather_other" to "Aviso Meteorológico",
 )
 
 fun severityLabelPt(severity: String): String = when (severity.lowercase()) {

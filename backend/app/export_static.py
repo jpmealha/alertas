@@ -11,7 +11,7 @@ from typing import Any, Dict
 from app.config import Settings, load_settings
 from app.db import AlertDatabase, utc_now_iso
 from app.geoip import GeoIPResolver
-from app.models import CATEGORY_LABELS, AlertsResponse, HealthResponse
+from app.models import CATEGORY_LABELS, DOMAIN_LABELS, AlertsResponse, HealthResponse
 from app.sync import run_sync_cycle
 
 logger = logging.getLogger("alertas.export_static")
@@ -32,6 +32,8 @@ def build_geojson_payload(alerts: list) -> Dict[str, Any]:
                 "properties": {
                     "id": a.id,
                     "ip": a.ip,
+                    "domain": a.domain,
+                    "title": a.title or a.ip,
                     "source": a.source,
                     "category": a.category,
                     "category_label": a.category_label,
@@ -40,6 +42,7 @@ def build_geojson_payload(alerts: list) -> Dict[str, Any]:
                     "reports": a.reports,
                     "targets": a.targets,
                     "observed_at": a.observed_at,
+                    "valid_until": a.valid_until,
                     "description": a.description,
                     "country": a.geo.country,
                     "country_code": a.geo.country_code,
@@ -60,7 +63,7 @@ def export_static_site(
     db: AlertDatabase,
     settings: Settings,
     out_dir: Path,
-    limit: int = 250,
+    limit: int = 300,
 ) -> Path:
     """Exporta os ficheiros estáticos (HTML + JSON + GeoJSON) prontos para GitHub Pages."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -78,6 +81,7 @@ def export_static_site(
         last_sync_at=last_sync_at,
         sync_interval_seconds=settings.sync_interval_seconds,
         sources=settings.enabled_sources,
+        domains=DOMAIN_LABELS,
         categories=CATEGORY_LABELS,
         total=len(alerts),
         alerts=alerts,

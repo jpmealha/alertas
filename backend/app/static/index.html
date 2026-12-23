@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Alertas — Mapa de Ameaças & Diagnóstico</title>
+  <title>Alertas — Cibersegurança & Meteorologia</title>
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <style>
@@ -16,9 +16,9 @@
       --muted: #93a4c3;
       --accent: #38bdf8;
       --critical: #ef4444;
-      --high: #f97316;
-      --medium: #eab308;
-      --low: #22d3ee;
+      --high: #facc15;
+      --medium: #3b82f6;
+      --low: #86efac;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -98,6 +98,27 @@
       flex-direction: column;
       gap: 10px;
     }
+    .domain-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .domain-btn {
+      background: var(--panel-alt);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .domain-btn.active {
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--text);
+      border-color: var(--accent);
+    }
     .chips {
       display: flex;
       flex-wrap: wrap;
@@ -157,10 +178,15 @@
     .item-top {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
+      gap: 8px;
       margin-bottom: 4px;
     }
     .ip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
+    .weather-title { font-weight: 700; font-size: 0.86rem; line-height: 1.3; }
+    .badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .badge-domain-weather { background: rgba(14, 165, 233, 0.22); color: #7dd3fc; }
+    .badge-domain-cyber { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
     .badge {
       font-size: 0.68rem;
       padding: 2px 7px;
@@ -169,27 +195,32 @@
       text-transform: uppercase;
     }
     .badge-critical { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
-    .badge-high { background: rgba(249, 115, 22, 0.2); color: #fdba74; }
-    .badge-medium { background: rgba(234, 179, 8, 0.2); color: #fde047; }
-    .badge-low { background: rgba(34, 211, 238, 0.2); color: #67e8f9; }
+    .badge-high { background: rgba(250, 204, 21, 0.2); color: #fde047; }
+    .badge-medium { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+    .badge-low { background: rgba(134, 239, 172, 0.2); color: #86efac; }
     .item-meta { font-size: 0.76rem; color: var(--muted); line-height: 1.4; }
     main { position: relative; height: 100vh; }
     #map { width: 100%; height: 100%; }
     .legend {
       position: absolute;
-      bottom: 20px;
-      right: 16px;
+      bottom: 44px;
+      right: 12px;
+      max-width: calc(100% - 24px);
+      z-index: 5;
       background: rgba(18, 26, 42, 0.92);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 10px 14px;
       font-size: 0.75rem;
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       backdrop-filter: blur(6px);
     }
     .legend span { display: inline-flex; align-items: center; gap: 6px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .dot-cyber { border: 1.5px solid #ffffff; background: var(--critical); }
+    .dot-weather { width: 12px; height: 12px; border: 2.5px solid #38bdf8; background: #0ea5e9; box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.35); }
     .maplibregl-popup-content {
       background: #121a2a !important;
       color: #e6edf7 !important;
@@ -232,6 +263,11 @@
     </section>
 
     <section class="filters">
+      <div class="domain-tabs" id="domainTabs">
+        <button class="domain-btn active" data-domain="">Todos</button>
+        <button class="domain-btn" data-domain="cyber">Ciber</button>
+        <button class="domain-btn" data-domain="weather">Meteorologia</button>
+      </div>
       <div class="chips" id="categoryChips"></div>
       <div class="meta-row">
         <span>Janela temporal:</span>
@@ -253,22 +289,43 @@
       <span><i class="dot" style="background: var(--high)"></i> Alto</span>
       <span><i class="dot" style="background: var(--medium)"></i> Médio</span>
       <span><i class="dot" style="background: var(--low)"></i> Baixo</span>
+      <span style="border-left:1px solid var(--border);padding-left:10px"><i class="dot dot-cyber"></i> Ciber</span>
+      <span><i class="dot dot-weather"></i> Meteorologia</span>
     </div>
   </main>
 
   <script>
     const SEVERITY_COLORS = {
       critical: '#ef4444',
-      high: '#f97316',
-      medium: '#eab308',
-      low: '#22d3ee',
+      high: '#facc15',
+      medium: '#3b82f6',
+      low: '#86efac',
     };
 
+    const WEATHER_CATEGORIES = new Set(['flood', 'storm', 'weather_other']);
+
+    let selectedDomain = '';
     let selectedCategory = '';
     let selectedWindow = 24;
     let currentAlerts = [];
+    let allCategories = {};
     let mapReady = false;
     let isStaticMode = false;
+
+    function resolveDomain(a) {
+      if (a.domain) return a.domain;
+      if (WEATHER_CATEGORIES.has(a.category) || a.source === 'gdacs') return 'weather';
+      return 'cyber';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     const map = new maplibregl.Map({
       container: 'map',
@@ -279,6 +336,14 @@
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
 
+    const severityColorExpr = [
+      'match', ['get', 'severity'],
+      'critical', SEVERITY_COLORS.critical,
+      'high', SEVERITY_COLORS.high,
+      'medium', SEVERITY_COLORS.medium,
+      SEVERITY_COLORS.low,
+    ];
+
     map.on('load', () => {
       mapReady = true;
       map.addSource('alerts', {
@@ -286,66 +351,112 @@
         data: { type: 'FeatureCollection', features: [] },
       });
 
+      // Camada de Cibersegurança
       map.addLayer({
-        id: 'alerts-halo',
+        id: 'alerts-cyber-halo',
         type: 'circle',
         source: 'alerts',
+        filter: ['!=', ['get', 'domain'], 'weather'],
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['get', 'confidence'], 50, 11, 100, 22],
-          'circle-color': [
-            'match', ['get', 'severity'],
-            'critical', SEVERITY_COLORS.critical,
-            'high', SEVERITY_COLORS.high,
-            'medium', SEVERITY_COLORS.medium,
-            SEVERITY_COLORS.low,
-          ],
+          'circle-color': severityColorExpr,
           'circle-opacity': 0.22,
         },
       });
 
       map.addLayer({
-        id: 'alerts-core',
+        id: 'alerts-cyber-core',
         type: 'circle',
         source: 'alerts',
+        filter: ['!=', ['get', 'domain'], 'weather'],
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['get', 'confidence'], 50, 5, 100, 9],
-          'circle-color': [
-            'match', ['get', 'severity'],
-            'critical', SEVERITY_COLORS.critical,
-            'high', SEVERITY_COLORS.high,
-            'medium', SEVERITY_COLORS.medium,
-            SEVERITY_COLORS.low,
-          ],
+          'circle-color': severityColorExpr,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
         },
       });
 
-      map.on('mouseenter', 'alerts-core', () => { map.getCanvas().style.cursor = 'pointer'; });
-      map.on('mouseleave', 'alerts-core', () => { map.getCanvas().style.cursor = ''; });
-      map.on('click', 'alerts-core', (e) => {
-        const feat = e.features && e.features[0];
-        if (!feat) return;
-        openPopup(feat.geometry.coordinates, feat.properties);
+      // Camada de Meteorologia (halo azul-celeste + anel ciano + ponto central branco)
+      map.addLayer({
+        id: 'alerts-weather-halo',
+        type: 'circle',
+        source: 'alerts',
+        filter: ['==', ['get', 'domain'], 'weather'],
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'confidence'], 50, 16, 100, 26],
+          'circle-color': '#0ea5e9',
+          'circle-opacity': 0.24,
+        },
       });
+
+      map.addLayer({
+        id: 'alerts-weather-core',
+        type: 'circle',
+        source: 'alerts',
+        filter: ['==', ['get', 'domain'], 'weather'],
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'confidence'], 50, 7, 100, 11],
+          'circle-color': severityColorExpr,
+          'circle-stroke-width': 2.8,
+          'circle-stroke-color': '#38bdf8',
+        },
+      });
+
+      map.addLayer({
+        id: 'alerts-weather-center',
+        type: 'circle',
+        source: 'alerts',
+        filter: ['==', ['get', 'domain'], 'weather'],
+        paint: {
+          'circle-radius': 2.4,
+          'circle-color': '#ffffff',
+        },
+      });
+
+      for (const layerId of ['alerts-cyber-core', 'alerts-weather-core', 'alerts-weather-center']) {
+        map.on('mouseenter', layerId, () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', layerId, () => { map.getCanvas().style.cursor = ''; });
+        map.on('click', layerId, (e) => {
+          const feat = e.features && e.features[0];
+          if (!feat) return;
+          openPopup(feat.geometry.coordinates, feat.properties);
+        });
+      }
 
       updateMapData(currentAlerts);
     });
 
     function openPopup(coords, p) {
+      const isWeather = p.domain === 'weather';
       const loc = [p.city, p.country].filter(Boolean).join(', ') || 'Localização aproximada';
-      const org = [p.asn, p.org].filter(Boolean).join(' · ') || 'ASN desconhecido';
-      const html = `
-        <div style="min-width:210px">
-          <div style="font-weight:700;font-family:monospace;font-size:0.95rem;margin-bottom:4px">${p.ip}</div>
-          <div style="color:#93a4c3;margin-bottom:6px">${p.category_label} (${p.source.toUpperCase()})</div>
-          <div><b>Local:</b> ${loc}</div>
-          <div><b>Rede:</b> ${org}</div>
-          <div><b>Registos:</b> ${p.reports} · <b>Confiança:</b> ${p.confidence}%</div>
-          <div style="color:#93a4c3;margin-top:6px;font-size:0.72rem">${formatDate(p.observed_at)}</div>
-        </div>
-      `;
-      new maplibregl.Popup({ closeButton: true }).setLngLat(coords).setHTML(html).addTo(map);
+      const heading = escapeHtml(p.title || p.ip);
+      const sourceLabel = escapeHtml((p.source || '').toUpperCase());
+      const catLabel = escapeHtml(p.category_label || p.category);
+      let bodyHtml = '';
+      if (isWeather) {
+        const validRow = p.valid_until ? `<div><b>Válido até:</b> ${escapeHtml(formatDate(p.valid_until))}</div>` : '';
+        const descRow = p.description ? `<div style="margin-top:6px;color:#cbd5e1;line-height:1.35">${escapeHtml(p.description)}</div>` : '';
+        bodyHtml = `
+          <div style="font-weight:700;font-size:0.92rem;margin-bottom:4px">${heading}</div>
+          <div style="color:#7dd3fc;margin-bottom:6px">Meteorologia · ${catLabel} (${sourceLabel})</div>
+          <div><b>Região:</b> ${escapeHtml(loc)}</div>
+          ${validRow}
+          ${descRow}
+          <div style="color:#93a4c3;margin-top:6px;font-size:0.72rem">Actualizado: ${escapeHtml(formatDate(p.observed_at))}</div>
+        `;
+      } else {
+        const org = [p.asn, p.org].filter(Boolean).join(' · ') || 'ASN desconhecido';
+        bodyHtml = `
+          <div style="font-weight:700;font-family:monospace;font-size:0.95rem;margin-bottom:4px">${heading}</div>
+          <div style="color:#93a4c3;margin-bottom:6px">${catLabel} (${sourceLabel})</div>
+          <div><b>Local:</b> ${escapeHtml(loc)}</div>
+          <div><b>Rede:</b> ${escapeHtml(org)}</div>
+          <div><b>Registos:</b> ${escapeHtml(p.reports)} · <b>Confiança:</b> ${escapeHtml(p.confidence)}%</div>
+          <div style="color:#93a4c3;margin-top:6px;font-size:0.72rem">${escapeHtml(formatDate(p.observed_at))}</div>
+        `;
+      }
+      new maplibregl.Popup({ closeButton: true }).setLngLat(coords).setHTML(`<div style="min-width:220px;max-width:290px">${bodyHtml}</div>`).addTo(map);
     }
 
     function formatDate(iso) {
@@ -363,6 +474,8 @@
         properties: {
           id: a.id,
           ip: a.ip,
+          domain: resolveDomain(a),
+          title: a.title || a.ip,
           source: a.source,
           category: a.category,
           category_label: a.category_label,
@@ -370,6 +483,8 @@
           confidence: a.confidence,
           reports: a.reports,
           observed_at: a.observed_at,
+          valid_until: a.valid_until || '',
+          description: a.description || '',
           city: a.geo.city || '',
           country: a.geo.country || '',
           asn: a.geo.asn || '',
@@ -379,14 +494,22 @@
       map.getSource('alerts').setData({ type: 'FeatureCollection', features });
     }
 
+    function categoryMatchesDomain(key, domain) {
+      if (!domain) return true;
+      const isWeatherCat = WEATHER_CATEGORIES.has(key);
+      return domain === 'weather' ? isWeatherCat : !isWeatherCat;
+    }
+
     function renderChips(categories) {
+      allCategories = categories;
       const container = document.getElementById('categoryChips');
       container.innerHTML = '';
-      const entries = [['', 'Todas'], ...Object.entries(categories)];
+      const filteredEntries = Object.entries(categories).filter(([key]) => categoryMatchesDomain(key, selectedDomain));
+      const entries = [['', 'Todas'], ...filteredEntries];
       for (const [key, label] of entries) {
         const btn = document.createElement('button');
         btn.className = 'chip' + (selectedCategory === key ? ' active' : '');
-        btn.textContent = label;
+        btn.textContent = label.split(' /')[0];
         btn.onclick = () => {
           selectedCategory = key;
           loadAlerts();
@@ -403,29 +526,48 @@
         return;
       }
       for (const a of alerts) {
+        const domain = resolveDomain(a);
+        const isWeather = domain === 'weather';
         const el = document.createElement('div');
         el.className = `alert-item sev-${a.severity}`;
         const loc = [a.geo.city, a.geo.country_code || a.geo.country].filter(Boolean).join(', ') || 'Desconhecido';
+        const titleHtml = isWeather
+          ? `<span class="weather-title">${escapeHtml(a.title || a.category_label)}</span>`
+          : `<span class="ip">${escapeHtml(a.ip)}</span>`;
+        const domainBadge = isWeather
+          ? '<span class="badge badge-domain-weather">Meteo</span>'
+          : '<span class="badge badge-domain-cyber">Ciber</span>';
+        const metaLine = isWeather
+          ? (a.valid_until ? `${escapeHtml(loc)} · até ${escapeHtml(formatDate(a.valid_until))}` : escapeHtml(loc))
+          : `${escapeHtml(loc)} · ${escapeHtml(a.reports)} registos`;
+
         el.innerHTML = `
           <div class="item-top">
-            <span class="ip">${a.ip}</span>
-            <span class="badge badge-${a.severity}">${a.severity}</span>
+            ${titleHtml}
+            <span class="badges">
+              ${domainBadge}
+              <span class="badge badge-${escapeHtml(a.severity)}">${escapeHtml(a.severity)}</span>
+            </span>
           </div>
           <div class="item-meta">
-            <div>${a.category_label} · <b>${a.source}</b></div>
-            <div>${loc} · ${a.reports} registos</div>
-            <div>${formatDate(a.observed_at)}</div>
+            <div>${escapeHtml(a.category_label)} · <b>${escapeHtml(a.source.toUpperCase())}</b></div>
+            <div>${metaLine}</div>
+            <div>${escapeHtml(formatDate(a.observed_at))}</div>
           </div>
         `;
         el.onclick = () => {
-          map.flyTo({ center: [a.geo.lon, a.geo.lat], zoom: 5.5, essential: true });
+          map.flyTo({ center: [a.geo.lon, a.geo.lat], zoom: isWeather ? 6.0 : 5.5, essential: true });
           openPopup([a.geo.lon, a.geo.lat], {
             ip: a.ip,
+            domain,
+            title: a.title || a.ip,
             source: a.source,
             category_label: a.category_label,
             confidence: a.confidence,
             reports: a.reports,
             observed_at: a.observed_at,
+            valid_until: a.valid_until || '',
+            description: a.description || '',
             city: a.geo.city || '',
             country: a.geo.country || '',
             asn: a.geo.asn || '',
@@ -436,10 +578,16 @@
       }
     }
 
-    function applyClientFilters(alerts) {
-      const cutoffMs = Date.now() - selectedWindow * 3600 * 1000;
+    function applyClientFilters(alerts, filterTimeWindow = true) {
+      const nowMs = Date.now();
+      const cutoffMs = nowMs - selectedWindow * 3600 * 1000;
       return alerts.filter((a) => {
+        const domain = resolveDomain(a);
+        if (selectedDomain && domain !== selectedDomain) return false;
         if (selectedCategory && a.category !== selectedCategory) return false;
+        if (!filterTimeWindow) return true;
+        const validUntilMs = a.valid_until ? Date.parse(a.valid_until) : NaN;
+        if (!isNaN(validUntilMs) && validUntilMs >= nowMs) return true;
         const ts = Date.parse(a.observed_at);
         if (!isNaN(ts) && ts < cutoffMs) return false;
         return true;
@@ -476,18 +624,33 @@
     }
 
     async function loadAlerts() {
-      const params = new URLSearchParams({ since_hours: String(selectedWindow), limit: '150' });
+      const params = new URLSearchParams({ since_hours: String(selectedWindow), limit: '200' });
+      if (selectedDomain) params.set('domain', selectedDomain);
       if (selectedCategory) params.set('category', selectedCategory);
       const { data, staticUsed } = await fetchJsonWithStaticFallback(
         `/api/alerts?${params.toString()}`,
         './api/alerts.json',
       );
       const rawAlerts = data.alerts || [];
-      currentAlerts = staticUsed ? applyClientFilters(rawAlerts) : rawAlerts;
+      // Aplica sempre filtragem defensiva por domínio/categoria no cliente (protege também se o backend em memória for anterior)
+      currentAlerts = applyClientFilters(rawAlerts, staticUsed);
       renderChips(data.categories || {});
       renderList(currentAlerts);
       updateMapData(currentAlerts);
     }
+
+    document.querySelectorAll('#domainTabs .domain-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedDomain = btn.dataset.domain || '';
+        document.querySelectorAll('#domainTabs .domain-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        if (selectedCategory && !categoryMatchesDomain(selectedCategory, selectedDomain)) {
+          selectedCategory = '';
+        }
+        loadAlerts();
+      });
+    });
 
     document.getElementById('windowSelect').addEventListener('change', (e) => {
       selectedWindow = Number(e.target.value);

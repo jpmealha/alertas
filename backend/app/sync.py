@@ -11,6 +11,7 @@ from app.collectors import (
     build_demo_alerts,
     fetch_abuseipdb,
     fetch_dshield,
+    fetch_gdacs_weather,
     fetch_otx,
 )
 from app.config import Settings, load_settings
@@ -27,10 +28,12 @@ async def run_sync_cycle(
     settings: Settings,
     client: Optional[httpx.AsyncClient] = None,
 ) -> SyncResult:
-    """Consulta as APIs activas, enriquece com GeoIP e actualiza a base SQLite."""
+    """Consulta as APIs activas (cibersegurança + meteorologia), enriquece com GeoIP e actualiza a base SQLite."""
     errors: List[str] = []
     sources_used: List[str] = []
     raw_events: List[RawThreatEvent] = []
+    weather_alerts: List[ThreatAlert] = []
+    refreshed_weather_sources: List[str] = []
 
     owns_client = client is None
     http_client = client or httpx.AsyncClient()
@@ -66,6 +69,17 @@ async def run_sync_cycle(
                 logger.warning("Erro ao consultar AlienVault OTX: %s", exc)
                 errors.append(msg)
 
+        if settings.enable_gdacs:
+            try:
+                gdacs_events = await fetch_gdacs_weather(http_client, settings)
+                weather_alerts.extend(gdacs_events)
+                sources_used.append("gdacs")
+                refreshed_weather_sources.append("gdacs")
+            except Exception as exc:
+                msg = f"gdacs: {exc}"
+                logger.warning("Erro ao consultar GDACS: %s", exc)
+                errors.append(msg)
+
         # Deduplicação por (source, ip) preservando o evento com mais registos
         deduped: Dict[str, RawThreatEvent] = {}
         for ev in raw_events:
@@ -86,6 +100,8 @@ async def run_sync_cycle(
                 ThreatAlert(
                     id=f"{ev.source}:{ev.ip}",
                     ip=ev.ip,
+                    domain="cyber",
+                    title=ev.ip,
                     source=ev.source,
                     category=ev.category,
                     category_label=CATEGORY_LABELS.get(ev.category, CATEGORY_LABELS["other"]),
@@ -98,6 +114,13 @@ async def run_sync_cycle(
                     geo=geo,
                 )
             )
+
+        # Remove eventuais avisos legados do IPMA e actualiza os avisos globais GDACS
+        db.delete_alerts_by_source("ipma")
+        for weather_src in refreshed_weather_sources:
+            db.delete_alerts_by_source(weather_src)
+
+        alerts_to_store.extend(weather_alerts)
 
         stored = 0
         if alerts_to_store:
@@ -115,7 +138,7 @@ async def run_sync_cycle(
 
         return SyncResult(
             synced_at=now,
-            fetched_raw=len(raw_events),
+            fetched_raw=len(raw_events) + len(weather_alerts),
             stored_alerts=stored,
             sources_used=sources_used,
             errors=errors,

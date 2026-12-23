@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,6 +76,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pt.alertas.app.data.BackendPreferences
 import pt.alertas.app.model.ThreatAlert
+import pt.alertas.app.model.categoryMatchesDomain
 import pt.alertas.app.model.severityLabelPt
 import pt.alertas.app.ui.theme.SeverityCriticalColor
 import pt.alertas.app.ui.theme.SeverityHighColor
@@ -123,6 +125,7 @@ fun AlertsRoute(viewModel: AlertsViewModel) {
         state = state,
         onRefresh = viewModel::refreshAlerts,
         onTriggerSync = viewModel::triggerBackendSync,
+        onSelectDomain = viewModel::selectDomain,
         onSelectCategory = viewModel::selectCategory,
         onSelectWindowHours = viewModel::selectWindowHours,
         onSelectTab = viewModel::selectTab,
@@ -140,6 +143,7 @@ fun AlertsScreen(
     state: AlertsUiState,
     onRefresh: () -> Unit,
     onTriggerSync: () -> Unit,
+    onSelectDomain: (String?) -> Unit = {},
     onSelectCategory: (String?) -> Unit,
     onSelectWindowHours: (Int) -> Unit,
     onSelectTab: (AlertsTab) -> Unit,
@@ -290,9 +294,11 @@ fun AlertsScreen(
             }
 
             FilterBar(
+                selectedDomain = state.selectedDomain,
                 categories = state.categories,
                 selectedCategory = state.selectedCategory,
                 selectedWindowHours = state.selectedWindowHours,
+                onSelectDomain = onSelectDomain,
                 onSelectCategory = onSelectCategory,
                 onSelectWindowHours = onSelectWindowHours,
             )
@@ -366,18 +372,70 @@ fun AlertsScreen(
 
 @Composable
 private fun FilterBar(
+    selectedDomain: String?,
     categories: Map<String, String>,
     selectedCategory: String?,
     selectedWindowHours: Int,
+    onSelectDomain: (String?) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onSelectWindowHours: (Int) -> Unit,
 ) {
+    val visibleCategories = remember(categories, selectedDomain) {
+        categories.filterKeys { key -> categoryMatchesDomain(key, selectedDomain) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = selectedDomain == null,
+                onClick = { onSelectDomain(null) },
+                label = { Text("Todos") },
+            )
+            FilterChip(
+                selected = selectedDomain == "cyber",
+                onClick = { onSelectDomain("cyber") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text("Ciber") },
+            )
+            FilterChip(
+                selected = selectedDomain == "weather",
+                onClick = { onSelectDomain("weather") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Thunderstorm,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text("Meteorologia") },
+            )
+            Spacer(Modifier.width(4.dp))
+            listOf(6, 24, 48).forEach { hours ->
+                FilterChip(
+                    selected = selectedWindowHours == hours,
+                    onClick = { onSelectWindowHours(hours) },
+                    label = { Text("${hours}h") },
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
@@ -388,21 +446,13 @@ private fun FilterBar(
             FilterChip(
                 selected = selectedCategory == null,
                 onClick = { onSelectCategory(null) },
-                label = { Text("Todas") },
+                label = { Text("Todas categorias") },
             )
-            categories.forEach { (key, label) ->
+            visibleCategories.forEach { (key, label) ->
                 FilterChip(
                     selected = selectedCategory == key,
                     onClick = { onSelectCategory(key) },
                     label = { Text(label.substringBefore(" /")) },
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            listOf(6, 24, 48).forEach { hours ->
-                FilterChip(
-                    selected = selectedWindowHours == hours,
-                    onClick = { onSelectWindowHours(hours) },
-                    label = { Text("${hours}h") },
                 )
             }
         }
@@ -414,18 +464,31 @@ private fun MapLegendOverlay(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
         tonalElevation = 4.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LegendDot("Crítico", SeverityCriticalColor)
             LegendDot("Alto", SeverityHighColor)
             LegendDot("Médio", SeverityMediumColor)
             LegendDot("Baixo", SeverityLowColor)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0EA5E9))
+                        .border(2.dp, Color(0xFF38BDF8), CircleShape),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(text = "Meteo", style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
@@ -482,22 +545,51 @@ private fun AlertsListContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = alert.ip,
-                            fontFamily = FontFamily.Monospace,
+                            text = alert.displayTitle,
+                            fontFamily = if (alert.isWeather) FontFamily.Default else FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        Surface(
-                            color = sevColor.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(999.dp),
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = severityLabelPt(alert.severity),
-                                color = sevColor,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                            )
+                            Surface(
+                                color = if (alert.isWeather) {
+                                    Color(0xFF0EA5E9).copy(alpha = 0.22f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(
+                                    text = if (alert.isWeather) "Meteo" else "Ciber",
+                                    color = if (alert.isWeather) {
+                                        Color(0xFF7DD3FC)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            Surface(
+                                color = sevColor.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(
+                                    text = severityLabelPt(alert.severity),
+                                    color = sevColor,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -507,8 +599,14 @@ private fun AlertsListContent(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(Modifier.height(4.dp))
+                    val summaryLine = if (alert.isWeather) {
+                        val validSuffix = alert.validUntil?.let { " · até ${formatIsoTimestamp(it)}" }.orEmpty()
+                        "${alert.geo.displayLocation()}$validSuffix"
+                    } else {
+                        "${alert.geo.displayLocation()} · ${alert.reports} registos · ${alert.confidence}% confiança"
+                    }
                     Text(
-                        text = "${alert.geo.displayLocation()} · ${alert.reports} registos · ${alert.confidence}% confiança",
+                        text = summaryLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -556,11 +654,13 @@ private fun AlertDetailSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = alert.ip,
-                fontFamily = FontFamily.Monospace,
+                text = alert.displayTitle,
+                fontFamily = if (alert.isWeather) FontFamily.Default else FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
             )
+            Spacer(Modifier.width(10.dp))
             Surface(
                 color = sevColor.copy(alpha = 0.2f),
                 shape = RoundedCornerShape(999.dp),
@@ -576,7 +676,11 @@ private fun AlertDetailSheet(
         }
 
         Text(
-            text = alert.categoryLabel,
+            text = if (alert.isWeather) {
+                "Meteorologia · ${alert.categoryLabel}"
+            } else {
+                "Cibersegurança · ${alert.categoryLabel}"
+            },
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -584,15 +688,24 @@ private fun AlertDetailSheet(
         HorizontalDivider()
 
         DetailRow("Fonte", alert.source.uppercase(Locale.ROOT))
-        DetailRow("Data / Hora", formatIsoTimestamp(alert.observedAt))
-        DetailRow("Localização", alert.geo.displayLocation())
+        DetailRow(if (alert.isWeather) "Actualizado" else "Data / Hora", formatIsoTimestamp(alert.observedAt))
+        if (alert.isWeather && !alert.validUntil.isNullOrBlank()) {
+            DetailRow("Válido até", formatIsoTimestamp(alert.validUntil))
+        }
+        DetailRow(if (alert.isWeather) "Região" else "Localização", alert.geo.displayLocation())
         DetailRow(
             "Coordenadas",
             String.format(Locale.US, "%.4f, %.4f", alert.geo.lat, alert.geo.lon),
         )
-        DetailRow("Rede / ASN", alert.geo.displayNetwork())
-        DetailRow("Registos / Alvos", "${alert.reports} registos · ${alert.targets} alvos")
-        DetailRow("Confiança", "${alert.confidence}%")
+        if (alert.isWeather) {
+            alert.geo.org?.takeIf { it.isNotBlank() }?.let { org ->
+                DetailRow("Entidade", org)
+            }
+        } else {
+            DetailRow("Rede / ASN", alert.geo.displayNetwork())
+            DetailRow("Registos / Alvos", "${alert.reports} registos · ${alert.targets} alvos")
+            DetailRow("Confiança", "${alert.confidence}%")
+        }
 
         if (alert.description.isNotBlank()) {
             Text(

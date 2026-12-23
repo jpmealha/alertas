@@ -42,6 +42,8 @@ class AlertDatabase:
                 CREATE TABLE IF NOT EXISTS alerts (
                     id TEXT PRIMARY KEY,
                     ip TEXT NOT NULL,
+                    domain TEXT NOT NULL DEFAULT 'cyber',
+                    title TEXT,
                     source TEXT NOT NULL,
                     category TEXT NOT NULL,
                     category_label TEXT NOT NULL,
@@ -50,6 +52,7 @@ class AlertDatabase:
                     reports INTEGER NOT NULL,
                     targets INTEGER NOT NULL,
                     observed_at TEXT NOT NULL,
+                    valid_until TEXT,
                     description TEXT NOT NULL,
                     lat REAL NOT NULL,
                     lon REAL NOT NULL,
@@ -71,6 +74,17 @@ class AlertDatabase:
                 );
                 """
             )
+            # Migração segura para bases de dados criadas antes do suporte meteorológico
+            existing_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(alerts)").fetchall()
+            }
+            if "domain" not in existing_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN domain TEXT NOT NULL DEFAULT 'cyber'")
+            if "title" not in existing_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN title TEXT")
+            if "valid_until" not in existing_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN valid_until TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_alerts_domain ON alerts(domain)")
 
     def get_geoip_batch(self, ips: List[str], max_age_days: int = 7) -> Dict[str, GeoLocation]:
         if not ips:
@@ -142,6 +156,8 @@ class AlertDatabase:
             (
                 a.id,
                 a.ip,
+                a.domain,
+                a.title,
                 a.source,
                 a.category,
                 a.category_label,
@@ -150,6 +166,7 @@ class AlertDatabase:
                 a.reports,
                 a.targets,
                 a.observed_at,
+                a.valid_until,
                 a.description,
                 a.geo.lat,
                 a.geo.lon,
@@ -168,12 +185,14 @@ class AlertDatabase:
             conn.executemany(
                 """
                 INSERT INTO alerts (
-                    id, ip, source, category, category_label, severity, confidence,
-                    reports, targets, observed_at, description,
+                    id, ip, domain, title, source, category, category_label, severity, confidence,
+                    reports, targets, observed_at, valid_until, description,
                     lat, lon, country_code, country, city, asn, org, synced_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
+                    domain=excluded.domain,
+                    title=excluded.title,
                     category=excluded.category,
                     category_label=excluded.category_label,
                     severity=excluded.severity,
@@ -181,6 +200,7 @@ class AlertDatabase:
                     reports=excluded.reports,
                     targets=excluded.targets,
                     observed_at=excluded.observed_at,
+                    valid_until=excluded.valid_until,
                     description=excluded.description,
                     lat=excluded.lat,
                     lon=excluded.lon,
@@ -195,16 +215,26 @@ class AlertDatabase:
             )
         return len(rows)
 
+    def delete_alerts_by_source(self, source: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM alerts WHERE source = ?", (source,))
+            return cur.rowcount
+
     def prune_old_alerts(self, retention_hours: int) -> int:
+        now_iso = utc_now_iso()
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=retention_hours)).replace(
             microsecond=0
         ).isoformat().replace("+00:00", "Z")
         with self._connect() as conn:
-            cur = conn.execute("DELETE FROM alerts WHERE observed_at < ?", (cutoff,))
+            cur = conn.execute(
+                "DELETE FROM alerts WHERE observed_at < ? AND (valid_until IS NULL OR valid_until < ?)",
+                (cutoff, now_iso),
+            )
             return cur.rowcount
 
     def list_alerts(
         self,
+        domain: Optional[str] = None,
         category: Optional[str] = None,
         source: Optional[str] = None,
         severity: Optional[str] = None,
@@ -214,6 +244,9 @@ class AlertDatabase:
         clauses: List[str] = []
         params: List[object] = []
 
+        if domain:
+            clauses.append("domain = ?")
+            params.append(domain)
         if category:
             clauses.append("category = ?")
             params.append(category)
@@ -224,11 +257,12 @@ class AlertDatabase:
             clauses.append("severity = ?")
             params.append(severity)
         if since_hours is not None:
+            now_iso = utc_now_iso()
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=since_hours)).replace(
                 microsecond=0
             ).isoformat().replace("+00:00", "Z")
-            clauses.append("observed_at >= ?")
-            params.append(cutoff)
+            clauses.append("(observed_at >= ? OR (valid_until IS NOT NULL AND valid_until >= ?))")
+            params.extend([cutoff, now_iso])
 
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
@@ -244,6 +278,8 @@ class AlertDatabase:
             ThreatAlert(
                 id=r["id"],
                 ip=r["ip"],
+                domain=r["domain"] or "cyber",
+                title=r["title"],
                 source=r["source"],
                 category=r["category"],
                 category_label=r["category_label"],
@@ -252,6 +288,7 @@ class AlertDatabase:
                 reports=r["reports"],
                 targets=r["targets"],
                 observed_at=r["observed_at"],
+                valid_until=r["valid_until"],
                 description=r["description"],
                 geo=GeoLocation(
                     lat=r["lat"],

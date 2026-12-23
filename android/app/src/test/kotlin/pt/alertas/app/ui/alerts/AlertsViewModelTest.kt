@@ -91,7 +91,7 @@ class AlertsViewModelTest {
 
         assertFalse(vm.uiState.value.isLoading)
         assertFalse(vm.uiState.value.isDemoMode)
-        assertEquals(2, vm.uiState.value.alerts.size)
+        assertEquals(3, vm.uiState.value.alerts.size)
 
         vm.selectCategory("port_scan")
         advanceUntilIdle()
@@ -99,6 +99,16 @@ class AlertsViewModelTest {
         assertEquals("port_scan", vm.uiState.value.selectedCategory)
         assertEquals(1, vm.uiState.value.alerts.size)
         assertEquals("198.51.100.14", vm.uiState.value.alerts.first().ip)
+
+        // Mudar para Meteorologia limpa a categoria incompatível (port_scan) e devolve alertas meteorológicos
+        vm.selectDomain("weather")
+        advanceUntilIdle()
+
+        assertEquals("weather", vm.uiState.value.selectedDomain)
+        assertEquals(null, vm.uiState.value.selectedCategory)
+        assertEquals(1, vm.uiState.value.alerts.size)
+        assertTrue(vm.uiState.value.alerts.first().isWeather)
+        assertEquals("Cheias (Vermelho) — Brasil", vm.uiState.value.alerts.first().displayTitle)
     }
 
     @Test
@@ -110,6 +120,8 @@ class AlertsViewModelTest {
 
         assertTrue(vm.uiState.value.isDemoMode)
         assertTrue(vm.uiState.value.alerts.isNotEmpty())
+        assertTrue(vm.uiState.value.alerts.any { it.isWeather })
+        assertTrue(vm.uiState.value.alerts.any { !it.isWeather })
         assertTrue(vm.uiState.value.errorBanner != null)
     }
 
@@ -138,11 +150,12 @@ class AlertsViewModelTest {
 
         val now = Instant.parse("2026-12-19T17:00:00Z")
         val raw = AlertsResponse(
-            total = 2,
+            total = 3,
             alerts = listOf(
                 ThreatAlert(
                     id = "1",
                     ip = "45.33.32.156",
+                    domain = "cyber",
                     source = "dshield",
                     category = "port_scan",
                     categoryLabel = "Port Scan",
@@ -154,6 +167,7 @@ class AlertsViewModelTest {
                 ThreatAlert(
                     id = "2",
                     ip = "93.184.216.34",
+                    domain = "cyber",
                     source = "dshield",
                     category = "port_scan",
                     categoryLabel = "Port Scan",
@@ -162,15 +176,33 @@ class AlertsViewModelTest {
                     observedAt = "2026-12-18T10:00:00Z", // 31h atrás
                     geo = GeoLocation(38.7, -9.1),
                 ),
+                ThreatAlert(
+                    id = "3",
+                    ip = "GDACS:FL-9001",
+                    domain = "weather",
+                    title = "Cheias (Vermelho) — Brasil",
+                    source = "gdacs",
+                    category = "flood",
+                    categoryLabel = "Cheias / Inundações",
+                    severity = "critical",
+                    confidence = 95,
+                    observedAt = "2026-12-18T09:00:00Z", // 32h atrás, mas ainda válido!
+                    validUntil = "2026-12-20T06:00:00Z",
+                    geo = GeoLocation(-30.03, -51.22, "BR", "Brasil", "Rio Grande do Sul"),
+                ),
             ),
         )
 
-        val last6h = NetworkAlertsRepository.filterLocally(raw, category = "port_scan", sinceHours = 6, limit = 50, now = now)
+        val last6h = NetworkAlertsRepository.filterLocally(raw, domain = null, category = "port_scan", sinceHours = 6, limit = 50, now = now)
         assertEquals(1, last6h.alerts.size)
         assertEquals("1", last6h.alerts.first().id)
 
-        val last48h = NetworkAlertsRepository.filterLocally(raw, category = null, sinceHours = 48, limit = 50, now = now)
-        assertEquals(2, last48h.alerts.size)
+        val weatherOnly6h = NetworkAlertsRepository.filterLocally(raw, domain = "weather", category = null, sinceHours = 6, limit = 50, now = now)
+        assertEquals(1, weatherOnly6h.alerts.size)
+        assertEquals("3", weatherOnly6h.alerts.first().id)
+
+        val last48h = NetworkAlertsRepository.filterLocally(raw, domain = null, category = null, sinceHours = 48, limit = 50, now = now)
+        assertEquals(3, last48h.alerts.size)
     }
 }
 
@@ -186,6 +218,8 @@ private class FakeAlertsRepository(private val shouldFail: Boolean) : AlertsRepo
         ThreatAlert(
             id = "dshield:198.51.100.14",
             ip = "198.51.100.14",
+            domain = "cyber",
+            title = "198.51.100.14",
             source = "dshield",
             category = "port_scan",
             categoryLabel = "Port Scan / Sondagem",
@@ -200,6 +234,8 @@ private class FakeAlertsRepository(private val shouldFail: Boolean) : AlertsRepo
         ThreatAlert(
             id = "dshield:203.0.113.42",
             ip = "203.0.113.42",
+            domain = "cyber",
+            title = "203.0.113.42",
             source = "dshield",
             category = "brute_force",
             categoryLabel = "Força Bruta",
@@ -211,21 +247,42 @@ private class FakeAlertsRepository(private val shouldFail: Boolean) : AlertsRepo
             description = "DShield sample 2",
             geo = GeoLocation(38.7223, -9.1393, "PT", "Portugal", "Lisboa"),
         ),
+        ThreatAlert(
+            id = "gdacs:FL:9001",
+            ip = "GDACS:FL-9001",
+            domain = "weather",
+            title = "Cheias (Vermelho) — Brasil",
+            source = "gdacs",
+            category = "flood",
+            categoryLabel = "Cheias / Inundações",
+            severity = "critical",
+            confidence = 95,
+            reports = 1,
+            targets = 1,
+            observedAt = "2026-12-19T13:10:00Z",
+            validUntil = "2026-12-20T06:00:00Z",
+            description = "Cheias severas no sul do Brasil",
+            geo = GeoLocation(-30.0346, -51.2177, "BR", "Brasil", "Rio Grande do Sul", null, "GDACS"),
+        ),
     )
 
     override suspend fun fetchAlerts(
         baseUrl: String,
+        domain: String?,
         category: String?,
         sinceHours: Int,
         limit: Int,
     ): Result<AlertsResponse> {
         if (shouldFail) return Result.failure(IOException("Connection refused"))
-        val filtered = if (category == null) sampleAlerts else sampleAlerts.filter { it.category == category }
+        val filtered = sampleAlerts.filter { alert ->
+            (domain == null || alert.domain == domain) &&
+                (category == null || alert.category == category)
+        }
         return Result.success(
             AlertsResponse(
                 generatedAt = "2026-12-19T13:30:00Z",
                 lastSyncAt = "2026-12-19T13:29:00Z",
-                sources = listOf("dshield"),
+                sources = listOf("dshield", "gdacs"),
                 total = filtered.size,
                 alerts = filtered,
             ),
@@ -234,5 +291,5 @@ private class FakeAlertsRepository(private val shouldFail: Boolean) : AlertsRepo
 
     override suspend fun triggerSync(baseUrl: String): Result<SyncResult> =
         if (shouldFail) Result.failure(IOException("Connection refused"))
-        else Result.success(SyncResult(syncedAt = "2026-12-19T13:30:00Z", storedAlerts = 2))
+        else Result.success(SyncResult(syncedAt = "2026-12-19T13:30:00Z", storedAlerts = 3))
 }

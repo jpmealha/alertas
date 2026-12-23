@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import Settings, load_settings
 from app.db import AlertDatabase, utc_now_iso
 from app.geoip import GeoIPResolver
-from app.models import CATEGORY_LABELS, AlertsResponse, HealthResponse, SyncResult
+from app.models import CATEGORY_LABELS, DOMAIN_LABELS, AlertsResponse, HealthResponse, SyncResult
 from app.sync import run_sync_cycle
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -100,6 +100,7 @@ def create_app(
         )
 
     async def _query_alerts(
+        domain: Optional[str],
         category: Optional[str],
         source: Optional[str],
         severity: Optional[str],
@@ -107,6 +108,7 @@ def create_app(
         limit: int,
     ) -> AlertsResponse:
         items = db.list_alerts(
+            domain=domain,
             category=category,
             source=source,
             severity=severity,
@@ -118,6 +120,7 @@ def create_app(
             last_sync_at=db.get_meta("last_sync_at"),
             sync_interval_seconds=cfg.sync_interval_seconds,
             sources=cfg.enabled_sources,
+            domains=DOMAIN_LABELS,
             categories=CATEGORY_LABELS,
             total=len(items),
             alerts=items,
@@ -126,23 +129,26 @@ def create_app(
     @app.get("/api/alerts", response_model=AlertsResponse)
     @app.get("/api/alertas", response_model=AlertsResponse)
     async def list_alerts(
-        category: Optional[str] = Query(default=None, description="Filtrar por categoria de ataque"),
-        source: Optional[str] = Query(default=None, description="Filtrar por fonte (dshield, abuseipdb, otx, demo)"),
+        domain: Optional[str] = Query(default=None, description="Filtrar por domínio (cyber, weather)"),
+        category: Optional[str] = Query(default=None, description="Filtrar por categoria de alerta"),
+        source: Optional[str] = Query(default=None, description="Filtrar por fonte (dshield, abuseipdb, otx, gdacs, demo)"),
         severity: Optional[str] = Query(default=None, description="Filtrar por severidade (low, medium, high, critical)"),
         since_hours: Optional[int] = Query(default=24, ge=1, le=168, description="Janela temporal em horas"),
-        limit: int = Query(default=100, ge=1, le=500, description="Número máximo de alertas"),
+        limit: int = Query(default=150, ge=1, le=500, description="Número máximo de alertas"),
     ) -> AlertsResponse:
-        return await _query_alerts(category, source, severity, since_hours, limit)
+        return await _query_alerts(domain, category, source, severity, since_hours, limit)
 
     @app.get("/api/alerts.geojson")
     async def alerts_geojson(
+        domain: Optional[str] = Query(default=None),
         category: Optional[str] = Query(default=None),
         source: Optional[str] = Query(default=None),
         severity: Optional[str] = Query(default=None),
         since_hours: Optional[int] = Query(default=24, ge=1, le=168),
-        limit: int = Query(default=100, ge=1, le=500),
+        limit: int = Query(default=150, ge=1, le=500),
     ) -> JSONResponse:
         items = db.list_alerts(
+            domain=domain,
             category=category,
             source=source,
             severity=severity,
@@ -162,6 +168,8 @@ def create_app(
                     "properties": {
                         "id": a.id,
                         "ip": a.ip,
+                        "domain": a.domain,
+                        "title": a.title or a.ip,
                         "source": a.source,
                         "category": a.category,
                         "category_label": a.category_label,
@@ -170,6 +178,7 @@ def create_app(
                         "reports": a.reports,
                         "targets": a.targets,
                         "observed_at": a.observed_at,
+                        "valid_until": a.valid_until,
                         "description": a.description,
                         "country": a.geo.country,
                         "country_code": a.geo.country_code,
